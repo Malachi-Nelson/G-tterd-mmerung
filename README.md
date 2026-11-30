@@ -8,7 +8,7 @@ This is **build 1: the core war**. See "What is in, what is next" below.
 
 ## Try it on your computer
 
-Needs [Node.js](https://nodejs.org) 20 or newer. Nothing to install.
+Needs [Node.js](https://nodejs.org) 20 or newer. Nothing to install for this part.
 
 ```
 npm run dev
@@ -21,39 +21,70 @@ To try an online war on one machine, open http://localhost:8080/?guest=sam, pres
 **Dev: create a test war**, note the war code, then open http://localhost:8080/?guest=james in
 another window and enter the code. In dev mode a **Resolve tick** button stands in for the clock.
 
-## Put it on Telegram
+## Put it on Telegram, free, with Cloudflare Workers
+
+No server to run and no card needed. Each war is saved in Cloudflare's storage, and the tick
+clock is a Cloudflare alarm, so ticks fire on time with nothing left running.
 
 1. **Create the bot.** In Telegram, message @BotFather, send `/newbot`, and follow the prompts.
-   It gives you a token. Treat it like a password.
+   It gives you a token. Treat it like a password: never paste it into a chat or commit it.
 2. **Let the bot hear group commands.** In @BotFather: `/setprivacy`, pick the bot, choose
-   **Disable**. (Otherwise it only sees commands addressed as `/newwar@YourBot`, which also works.)
-3. **Run the server somewhere public.** It needs an `https://` address, one process that stays
-   running, and a disk that survives restarts (wars are saved to one file). Set:
-   - `BOT_TOKEN`: the token from step 1
-   - `PUBLIC_URL`: the server's `https://` address
-   - `DATA_DIR`: a folder on the persistent disk
+   **Disable**.
+3. **Create the Worker from this repo.** In the [Cloudflare dashboard](https://dash.cloudflare.com):
+   **Workers & Pages** > **Create application** > **GitHub**. Sign in to GitHub, pick this repo,
+   and name the project exactly `gotterdammerung` (it must match `name` in `wrangler.jsonc`).
+   Leave the build command empty and the deploy command as `npx wrangler deploy`.
+   **Save and Deploy**. You get an address like `https://gotterdammerung.<you>.workers.dev`.
+4. **Add the token.** Open the Worker > **Settings** > **Variables and Secrets** > **Add**.
+   Type **Secret**, name `BOT_TOKEN`, value the token from step 1. Deploy.
+5. **Connect the bot.** Open `https://<your worker address>/setup` in a browser once. It tells
+   Telegram where to send messages and answers with `"ok": true` and your bot's name.
+6. **Play.** Add the bot to a group chat with your friends and send `/newwar`.
 
-   Then `npm start`. A `Dockerfile` is included for hosts that want one.
-4. **Play.** Add the bot to a group chat with your friends and send `/newwar`. The bot posts an
-   **Open the war room** button. Each player taps it, presses Start in the bot's private chat, and
-   picks a nation. The clock starts when the first player joins.
+From then on, every push to `main` redeploys by itself. Wars in progress are kept.
 
-Bot commands: `/newwar`, `/status`, `/endwar`.
+Optional settings in the same place as the token: `TICK_HOURS` (text, default 8).
+Never set `DEV_AUTH` on the real Worker: it lets anyone sign in as a guest.
 
-After each tick the bot posts public news to the group (capitals falling, governments in exile)
-and sends each player a private battle report. An hour before the tick it reminds anyone who has
-no orders in.
+Prefer the command line? `npx wrangler login`, `npx wrangler deploy`, then
+`npx wrangler secret put BOT_TOKEN`.
 
-### Choosing a host
+Bot commands: `/newwar`, `/status`, `/endwar`. After each tick the bot posts public news to the
+group (capitals falling, governments in exile) and sends each player a private battle report. An
+hour before the tick it reminds anyone who has no orders in.
 
-- **Testing from your own PC:** `npm start` in one terminal and
-  `cloudflared tunnel --url http://localhost:8080` in another gives a temporary `https://` address
-  with no account. Put it in `.env` as `PUBLIC_URL` and restart. The address changes every time.
-- **Leaving it up:** any small always-on host with a persistent disk (Railway, Fly.io, a VPS).
-  It is one tiny process and one small file.
-- **Free hosts that sleep** (Render's free tier, for example) will still resolve ticks, because a
-  server that wakes up late resolves one overdue tick and carries on. But the tick, the recap and
-  the reminders arrive late, and a host that wipes its disk on sleep loses the war.
+### How it fits the free plan
+
+Cloudflare's free plan caps CPU time for each invocation, so a tick is not resolved in one go.
+The alarm works out orders for three nations, saves, and fires again; the last step resolves
+the battles; messages go out in a step of their own. Measured on a development machine with a
+cold start, the heaviest step used about 4 to 7 ms of CPU. `npm test` proves the stepped tick
+gives exactly the same war as the one-go tick.
+
+**To confirm on your account:** after the first real tick, open the Worker > **Logs**. A healthy
+tick shows a short run of alarm invocations with no `exceededCpu` outcome. If that outcome ever
+appears, lower `NATIONS_PER_STEP` in `worker/index.js`.
+
+### Trying the Cloudflare version on your computer
+
+```
+npm install
+npm run cf:dev
+```
+
+Open http://localhost:8787/?guest=sam. This runs Cloudflare's own runtime locally, with guest
+sign-in on.
+
+## Or run it as an ordinary Node server
+
+`server/` is the same game as one always-on Node process that saves wars to a file. Use it on
+any host with a persistent disk (a VPS, Railway, Fly.io, a Google Cloud free VM), or on your own
+PC behind a tunnel. Set `BOT_TOKEN`, `PUBLIC_URL` (the server's `https://` address) and `DATA_DIR`
+(a folder on the persistent disk), then `npm start`. A `Dockerfile` is included.
+
+A host that sleeps will still resolve ticks, because a server that wakes up late resolves one
+overdue tick and carries on, but the tick and its messages arrive late. A host that wipes its
+disk on sleep loses the war.
 
 ## The rules as built
 
@@ -102,12 +133,16 @@ not every minor nation. Hunting down Portugal to end a war is not fun.
 ## What has been checked
 
 ```
-npm test       # 17 tests: rules, AI, fog of war, Telegram sign-in, the tick clock, saving, bot commands
+npm test       # 19 tests: rules, AI, fog of war, Telegram sign-in, the tick clock, saving, bot commands
 npm run sim    # 100 wars with every nation run by the AI, to see the effect of a rules change
 ```
 
 The page was also driven in a phone-sized browser: a practice war, an attack, raising units, an
 air strike, eleven ticks, a reload, and an online dev war.
+
+The Cloudflare version was run in Cloudflare's local runtime: sign-in refusals, joining, secret
+orders, fog of war, three ticks fired by the real alarm clock, settings, resigning, and the bot's
+command handling. It has not yet been deployed to a real Cloudflare account.
 
 Balance was tuned with AI-against-AI wars only. In those, every great power usually keeps its
 capital through the first week, Germany and France (in the middle, with the most neighbours) are
@@ -119,7 +154,10 @@ bot token, and feel on a real phone.
 
 ## Known limits
 
-- **Scale.** One server process, every war in one JSON file. Fine for friends.
+- **Scale.** Built for friends: one Durable Object per war on Cloudflare, or one process and one
+  JSON file on Node.
+- **Two servers.** `worker/` and `server/` share the rules but each has its own copy of the
+  sign-in, API and bot code. A change to one needs making in the other.
 - **Armor redeployment.** The rules let armor move two territories through its own land; the page
   only offers one-step moves so far.
 - **Balance.** Tuned with bots only (see above).
@@ -129,7 +167,8 @@ bot token, and feel on a real phone.
 ```
 webapp/            the game page (plain HTML, CSS and JavaScript modules; no build step)
   shared/          rules, map, AI and fog of war, used by the browser AND the server
-server/            the server: sign-in, secret orders, tick clock, Telegram bot, saving
+worker/            the Cloudflare Workers server (wrangler.jsonc configures it)
+server/            the Node server: sign-in, secret orders, tick clock, Telegram bot, saving
 tests/             npm test
 tools/sim.mjs      AI-against-AI wars
 ```

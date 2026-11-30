@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from '../server/index.js';
 import { verifyInitData } from '../server/telegram.js';
+import { verifyInitData as verifyOnWorker } from '../worker/auth.js';
 
 const TOKEN = '123456:TEST-TOKEN';
 function signed(user, authDate = Math.floor(Date.now() / 1000)) {
@@ -109,4 +110,14 @@ test('bot commands: /newwar makes one war per group', async () => {
     await say('/newwar', { id: 5, type: 'private' });
     assert.equal(Object.keys(app.games).length, 1);
   });
+});
+
+test('the Cloudflare sign-in check agrees with the Node one', async () => {
+  const good = signed({ id: 42, first_name: 'Sam' });
+  assert.deepEqual(await verifyOnWorker(good, TOKEN), verifyInitData(good, TOKEN));
+  assert.equal(await verifyOnWorker(good.replace('Sam', 'Eve'), TOKEN), null);
+  assert.equal(await verifyOnWorker(good, 'other:token'), null);
+  assert.equal(await verifyOnWorker(signed({ id: 42, first_name: 'Sam' }, 1000), TOKEN), null);
+  assert.equal(await verifyOnWorker('hash=zz', TOKEN), null);
+  assert.equal(await verifyOnWorker('', TOKEN), null);
 });

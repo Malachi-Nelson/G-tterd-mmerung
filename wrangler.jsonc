@@ -1,0 +1,24 @@
+// Cloudflare Workers configuration. Deployed with: npx wrangler deploy
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "gotterdammerung",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-11-01",
+  // The game page. Everything except the paths below is served straight from this folder.
+  "assets": {
+    "directory": "./webapp",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/tg/*", "/setup", "/health"]
+  },
+  // One War object per war (state + tick alarm), one Registry object as the index.
+  "durable_objects": {
+    "bindings": [
+      { "name": "WAR", "class_name": "War" },
+      { "name": "REGISTRY", "class_name": "Registry" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["War", "Registry"] }
+  ],
+  "observability": { "enabled": true }
+}

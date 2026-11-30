@@ -162,32 +162,54 @@ export function aiOrders(state, nid, doctrineName = 'opportunist', noAttack = []
   return orders;
 }
 
-// Gather this tick's orders for every nation: a player's own if they queued any, otherwise the AI.
-export function collectOrders(state) {
-  const out = {};
-  for (const nid of Object.keys(NATIONS)) {
-    const uid = state.nations[nid].controller;
-    const p = uid ? state.players[uid] : null;
-    if (p && Array.isArray(p.orders)) out[nid] = p.orders;
-    else if (p) out[nid] = aiOrders(state, nid, p.doctrine, p.noAttack);
-    else out[nid] = aiOrders(state, nid, 'opportunist');
-  }
-  return out;
+// A tick can be run in one go (advance) or in small steps (beginTick, stepTick, finishTick).
+// The steps exist for hosts that cap CPU time per invocation: each step does a little work
+// and the result is identical either way.
+
+function ordersFor(state, nid) {
+  const uid = state.nations[nid].controller;
+  const p = uid ? state.players[uid] : null;
+  if (p && Array.isArray(p.orders)) return p.orders;
+  if (p) return aiOrders(state, nid, p.doctrine, p.noAttack);
+  return aiOrders(state, nid, 'opportunist');
 }
 
-// Run one tick. Returns { events, reports, autopilot: [nid...] } where autopilot lists the
-// player nations the AI played for.
-export function advance(state) {
+// Start a tick. Returns a plain object that can be saved between steps.
+export function beginTick(state) {
   const autopilot = Object.keys(NATIONS).filter((nid) => {
     const uid = state.nations[nid].controller;
     return uid && !Array.isArray(state.players[uid].orders);
   });
-  const result = resolveTick(state, collectOrders(state));
+  return { orders: {}, todo: Object.keys(NATIONS), autopilot };
+}
+
+// Work out orders for up to `count` more nations. Returns true when every nation has orders.
+export function stepTick(state, pending, count = Infinity) {
+  for (let i = 0; i < count && pending.todo.length; i++) {
+    const nid = pending.todo.shift();
+    pending.orders[nid] = ordersFor(state, nid);
+  }
+  return pending.todo.length === 0;
+}
+
+// Resolve the tick. Returns { events, reports, autopilot } where autopilot lists the player
+// nations the AI played for.
+export function finishTick(state, pending) {
+  const autopilot = pending.autopilot;
+  const doctrineOf = {};
+  for (const nid of autopilot) doctrineOf[nid] = state.players[state.nations[nid].controller]?.doctrine;
+  const result = resolveTick(state, pending.orders);
   for (const nid of autopilot) {
-    (result.reports[nid] ||= []).unshift(`You queued no orders, so your staff acted on your "${state.players[state.nations[nid].controller].doctrine}" doctrine.`);
+    (result.reports[nid] ||= []).unshift(`You queued no orders, so your staff acted on your "${doctrineOf[nid]}" doctrine.`);
   }
   for (const p of Object.values(state.players)) {
     if (p.nation) p.report = result.reports[p.nation] || [];
   }
   return { ...result, autopilot };
+}
+
+export function advance(state) {
+  const pending = beginTick(state);
+  stepTick(state, pending);
+  return finishTick(state, pending);
 }

@@ -163,3 +163,18 @@ test('victory needs every AI great power beaten, then peace or a last one standi
   assert.equal(s.over, true);
   assert.deepEqual(s.winners, ['GER']);
 });
+
+test('a tick run in small steps gives exactly the same war as one run in one go', async () => {
+  const { beginTick, stepTick, finishTick } = await import('../webapp/shared/ai.js');
+  const a = newGame({ seed: 11 });
+  const b = newGame({ seed: 11 });
+  for (const s of [a, b]) { addPlayer(s, 'u1', 'Sam', 'GER'); addPlayer(s, 'u2', 'James', 'ITA'); }
+  for (let t = 0; t < 25; t++) {
+    if (t % 3 === 0) for (const s of [a, b]) s.players.u1.orders = [{ type: 'build', terr: 'BER', unit: 'inf', n: 1 }];
+    advance(a);
+    let pending = beginTick(b);
+    while (!stepTick(b, pending, 4)) pending = JSON.parse(JSON.stringify(pending)); // survives being saved
+    finishTick(b, JSON.parse(JSON.stringify(pending)));
+    assert.equal(JSON.stringify(a), JSON.stringify(b), `tick ${t + 1}`);
+  }
+});
