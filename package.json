@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "G\u00f6tterd\u00e4mmerung: Europe 1938. A slow, Risk-like war for 2-5 friends. Telegram Mini App + server.",
+  "description": "Götterdämmerung: Europe 1938. A slow, Risk-like war for 2-5 friends. Telegram Mini App + server.",
   "scripts": {
     "start": "node server/index.js",
     "dev": "node server/index.js --dev",
@@ -17,13 +17,12 @@
     "node": ">=20"
   },
   "devDependencies": {
-    "d3-delaunay": "^6.0.6",
     "d3-geo": "^3.1.2",
     "d3-geo-projection": "^4.0.1",
     "d3-polygon": "^3.0.2",
-    "polygon-clipping": "^0.15.7",
     "topojson-client": "^3.1.0",
-    "world-atlas": "^2.0.2",
+    "topojson-server": "^3.0.1",
+    "topojson-simplify": "^3.0.3",
     "wrangler": "^4.169.1"
   }
 }

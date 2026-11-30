@@ -104,7 +104,7 @@ disk on sleep loses the war.
 | Supply | Land cut off from your capital fights at half strength and pays nothing. |
 | Industry | One resource. Your homeland pays in full, conquered land pays half. Units are raised in supplied territories with Industry 3 or more. |
 | Capitals | A nation defending its own capital fights 50% harder. Lose it and your government is in exile: no Industry until you take it back. |
-| The map | Territories have their real shape, and a land border in the picture is a land border in the rules. Dashed lines are sea lanes; the dotted line is Britain's convoy route to Egypt. Each territory carries a unit counter: total strength, then infantry·armor·artillery. Squares above a counter are fort levels. |
+| The map | Territories have their real shape, and a land border in the picture is a land border in the rules. Dashed lines are sea lanes; the dotted line is Britain's convoy route to Egypt. Each territory carries a unit counter: a helmet, tank or field gun for its main arm, total strength, then infantry·armor·artillery. Squares above a counter are fort levels. |
 | Fog of war | You see your own and your allies' land and everything next to it. Who holds each capital is public. |
 | Missed ticks | Your staff (the AI) plays for you in the doctrine you set: aggressive, opportunist or defensive, with a never-attack list. |
 | Winning | Every AI great power must lose its capital. Then the war ends when every player still holding their own capital votes for peace on the same tick, or only one is left. No more than half the starting players can share the win. Exiles cannot win. |
@@ -146,10 +146,9 @@ orders, fog of war, three ticks fired by the real alarm clock, settings, resigni
 command handling. It has not yet been deployed to a real Cloudflare account.
 
 Balance was tuned with AI-against-AI wars only. In 200 of those, every great power usually keeps
-its capital through the first week. By week four Germany and France (in the middle, with the
-most neighbours) have lost theirs in about four wars in ten, and Italy, safe behind the Alps
-with the Balkans to grow into, is the strongest power at the end of about half. Real players and
-real diplomacy will shift that.
+its capital through the first week. By week four Germany, France and the UK have each lost theirs
+in roughly three or four wars in ten, and the USSR is the strongest power at the end of about
+half. France almost never ends up strongest. Real players and real diplomacy will shift that.
 
 Not yet checked, because it needs your accounts and devices: running inside Telegram with a real
 bot token, and feel on a real phone.
@@ -163,9 +162,12 @@ bot token, and feel on a real phone.
 - **Armor redeployment.** The rules let armor move two territories through its own land; the page
   only offers one-step moves so far.
 - **Balance.** Tuned with bots only (see above).
-- **Borders.** Coastlines and most outer borders are real (Natural Earth data). Borders inside a
-  country are straight cuts between regional centres, and the 1938 frontiers of Germany, Poland
-  and the USSR are approximated from modern ones.
+- **Borders.** Every territory is built from real modern provinces (Natural Earth, public
+  domain), so its borders follow real lines. A list of exceptions in `tools/build-map.mjs` moves
+  provinces to their 1938 side: German Silesia, Pomerania and East Prussia, the Polish corridor,
+  Poland's eastern lands, Czechoslovak Ruthenia, Romanian Bessarabia and Bukovina. Where a 1938
+  frontier cut through a modern province (the Sudetenland, Karelia, Istria), the modern province
+  line is used instead.
 
 ## Where things are
 

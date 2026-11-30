@@ -1,39 +1,48 @@
 // Builds webapp/shared/geo.js: the real shape of every territory, drawn from Natural Earth
-// country outlines (the world-atlas package).
+// province outlines (admin-1, 1:10m).
 //
-//   npm run build:map
+//   npm install && npm run build:map
 //
 // How a territory gets its shape:
-//   1. Modern countries are grouped into blocks (France; Germany + Poland; the USSR; ...).
-//   2. Each block is cut between its territories: every point goes to the nearest territory
-//      seed (a city or region centre). A one-territory block keeps its whole outline.
-// So coastlines and most outer borders are real; borders inside a block are straight cuts.
+//   1. Every modern province is given to one territory. Inside a country it goes to the nearest
+//      territory centre, so internal borders follow real province lines.
+//   2. A list of exceptions moves provinces to where they stood in 1938: German Silesia,
+//      Pomerania and East Prussia, Poland's eastern lands, Romanian Bessarabia, and so on.
+//   3. The provinces of a territory are merged and their outline simplified.
 // The script also works out which territories share a land border, so the rules and the
 // picture can never disagree about who is next to whom.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { feature } from 'topojson-client';
-import { geoConicConformal } from 'd3-geo';
+import { topology } from 'topojson-server';
+import { presimplify, simplify, quantile } from 'topojson-simplify';
+import { merge } from 'topojson-client';
+import { geoConicConformal, geoArea } from 'd3-geo';
 import { geoProject } from 'd3-geo-projection';
-import { Delaunay } from 'd3-delaunay';
 import { polygonArea, polygonCentroid, polygonContains } from 'd3-polygon';
-import polygonClipping from 'polygon-clipping';
 
-const require = createRequire(import.meta.url);
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const world = require('world-atlas/countries-50m.json');
+const SOURCE = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson';
+const cache = path.join(root, 'tools', '.cache', 'ne_10m_admin_1.geojson');
+if (!fs.existsSync(cache)) {
+  console.log('Downloading Natural Earth provinces (about 40 MB, once)...');
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  const res = await fetch(SOURCE);
+  if (!res.ok) throw new Error(`Download failed: ${res.status}`);
+  fs.writeFileSync(cache, Buffer.from(await res.arrayBuffer()));
+}
+const provinces = JSON.parse(fs.readFileSync(cache, 'utf8')).features;
 
 export const BOARD = { w: 1400, h: 1180 };
+const KEEP = 0.2; // share of outline points kept when simplifying
 
-// Territory seeds: [longitude, latitude].
+// Territory centres: [longitude, latitude].
 const SEEDS = {
   SCO: [-4, 57], MID: [-1.8, 53.6], ENG: [-0.3, 51.5],
   PAR: [2.4, 48.8], NOR: [-1.6, 48.4], LOR: [6.2, 48.6], LYO: [4.8, 45.9], AQU: [0, 44.6], MRS: [5.6, 43.6],
   BNL: [5, 51.6],
-  BER: [13.4, 52.5], RUH: [7.6, 51.2], BAV: [11.6, 48.8], HAM: [9.9, 53.8], SIL: [17, 51], PRU: [20.8, 54.2],
+  BER: [13.4, 52.5], RUH: [7.6, 51.2], BAV: [11.6, 48.8], HAM: [9.9, 53.8], SIL: [16.8, 51], PRU: [20.8, 54.2],
   WAR: [21.2, 52.2], KRA: [20.6, 50.2],
   AUS: [14.5, 47.5], CZE: [16.5, 49.4], HUN: [19.4, 47.1], RUM: [25, 45.8], YUG: [19, 44.2], BUL: [25.3, 42.7],
   GRE: [22.4, 39.4], ALB: [20, 41.1], TUR: [33, 39.2],
@@ -45,79 +54,98 @@ const SEEDS = {
   ALG: [3, 34], TUN: [9.6, 34.5], LIB: [17.5, 30.5], EGY: [29.5, 28.5],
 };
 
-// Blocks: modern countries -> the territories that share their land.
-const BLOCKS = [
-  [['United Kingdom'], ['SCO', 'MID', 'ENG']],
-  [['France'], ['PAR', 'NOR', 'LOR', 'LYO', 'AQU', 'MRS']],
-  [['Belgium', 'Netherlands', 'Luxembourg'], ['BNL']],
-  [['Germany', 'Poland', '#Kaliningrad'], ['BER', 'RUH', 'BAV', 'HAM', 'SIL', 'PRU', 'WAR', 'KRA']],
-  [['Austria'], ['AUS']],
-  [['Czechia', 'Slovakia'], ['CZE']],
-  [['Hungary'], ['HUN']],
-  [['Romania', 'Moldova'], ['RUM']],
-  [['Slovenia', 'Croatia', 'Bosnia and Herz.', 'Serbia', 'Montenegro', 'Macedonia', 'Kosovo'], ['YUG']],
-  [['Bulgaria'], ['BUL']], [['Greece'], ['GRE']], [['Albania'], ['ALB']], [['Turkey'], ['TUR']],
-  [['Denmark'], ['DEN']], [['Norway'], ['NRW']], [['Sweden'], ['SWE']], [['Finland'], ['FIN']],
-  [['Estonia', 'Latvia', 'Lithuania'], ['BAL']],
-  [['Italy'], ['MIL', 'RMA', 'NAP', 'SIC']],
-  [['#Russia', 'Belarus', 'Ukraine', 'Georgia', 'Armenia', 'Azerbaijan'], ['MOS', 'LEN', 'BEL', 'UKR', 'SMO', 'CRI', 'STA', 'CAU']],
-  [['Spain'], ['MAD', 'BCN']], [['Portugal'], ['POR']],
-  [['Algeria'], ['ALG']], [['Tunisia'], ['TUN']], [['Libya'], ['LIB']], [['Egypt'], ['EGY']],
-];
+// Where to put the counter when the roomiest spot would crowd a neighbour: [longitude, latitude].
+const LABEL_AT = { SIL: [16.4, 51.3], BNL: [4.9, 52.7], RUH: [7.7, 50.7], HAM: [10.4, 53.9], CZE: [15.6, 49.7], AUS: [14.6, 47.4] };
+
+// Modern country -> the territories its provinces are shared between (nearest centre wins).
+const COUNTRY = {
+  'United Kingdom': ['SCO', 'MID', 'ENG'], 'Isle of Man': ['MID'],
+  France: ['PAR', 'NOR', 'LOR', 'LYO', 'AQU', 'MRS'], Monaco: ['MRS'],
+  Belgium: ['BNL'], Netherlands: ['BNL'], Luxembourg: ['BNL'],
+  Germany: ['BER', 'RUH', 'BAV', 'HAM'],
+  Poland: ['WAR', 'KRA'],
+  Austria: ['AUS'], 'Czech Republic': ['CZE'], Slovakia: ['CZE'], Hungary: ['HUN'],
+  Romania: ['RUM'], Moldova: ['RUM'],
+  Slovenia: ['YUG'], Croatia: ['YUG'], 'Bosnia and Herzegovina': ['YUG'], 'Republic of Serbia': ['YUG'],
+  Montenegro: ['YUG'], Macedonia: ['YUG'], Kosovo: ['YUG'],
+  Bulgaria: ['BUL'], Greece: ['GRE'], Albania: ['ALB'], Turkey: ['TUR'],
+  Denmark: ['DEN'], Norway: ['NRW'], Sweden: ['SWE'], Finland: ['FIN'], Aland: ['FIN'],
+  Estonia: ['BAL'], Latvia: ['BAL'], Lithuania: ['BAL'],
+  Italy: ['MIL', 'RMA', 'NAP'], 'San Marino': ['RMA'], Vatican: ['RMA'],
+  Russia: ['MOS', 'LEN', 'SMO', 'STA', 'CAU', 'CRI'], Belarus: ['BEL'], Ukraine: ['UKR', 'CRI'],
+  Georgia: ['CAU'], Armenia: ['CAU'], Azerbaijan: ['CAU'],
+  Spain: ['MAD', 'BCN'], Portugal: ['POR'],
+  Algeria: ['ALG'], Tunisia: ['TUN'], Libya: ['LIB'], Egypt: ['EGY'],
+};
+
+// 1938 exceptions: "Country|Province" -> territory.
+const EXCEPT = {
+  // Germany east of the Oder, and East Prussia
+  'Poland|West Pomeranian': 'BER', 'Poland|Lubusz': 'BER', 'Poland|Lower Silesian': 'SIL', 'Poland|Opole': 'SIL',
+  'Poland|Warmian-Masurian': 'PRU', 'Russia|Kaliningrad': 'PRU',
+  // The Polish corridor to the sea
+  'Poland|Pomeranian': 'WAR', 'Poland|Kuyavian-Pomeranian': 'WAR',
+  // Poland's eastern lands
+  'Belarus|Brest': 'WAR', 'Belarus|Grodno': 'WAR', 'Lithuania|Vilniaus': 'WAR',
+  "Ukraine|L'viv": 'KRA', 'Ukraine|Volyn': 'KRA', 'Ukraine|Rivne': 'KRA', "Ukraine|Ternopil'": 'KRA', "Ukraine|Ivano-Frankivs'k": 'KRA',
+  // Czechoslovak Ruthenia and Romanian Bukovina
+  'Ukraine|Transcarpathia': 'CZE', 'Ukraine|Chernivtsi': 'RUM',
+};
+// Whole Italian regions that belong to one territory whatever is nearest.
+const ITALY_REGION = { Sicily: 'SIC', Sardegna: 'RMA' };
 
 // ---------- projection ----------
 
-const projection = geoConicConformal().parallels([38, 58]).rotate([-17, 0]);
+// precision(0): do not add points along lines; the outlines are already as detailed as wanted.
+const projection = geoConicConformal().parallels([38, 58]).rotate([-17, 0]).precision(0);
 projection.fitExtent([[0, 0], [BOARD.w, BOARD.h]], {
   type: 'MultiPoint', coordinates: [[-10.5, 35.5], [-9, 58.5], [46, 60], [44, 39], [17, 69.5], [16, 28.2], [31, 28.2]],
 });
 projection.clipExtent([[-2, -2], [BOARD.w + 2, BOARD.h + 2]]);
+const flat = geoConicConformal().parallels([38, 58]).rotate([-17, 0]).scale(projection.scale()).translate(projection.translate());
 
-const countries = feature(world, world.objects.countries).features;
-const byName = Object.fromEntries(countries.map((f) => [f.properties.name, f]));
+// ---------- give every province to a territory ----------
 
-// Kaliningrad is part of modern Russia but was German East Prussia: split it off.
-function russiaParts() {
-  const polys = byName.Russia.geometry.coordinates;
-  const isKaliningrad = (poly) => poly[0].every(([lon, lat]) => lon > 19 && lon < 23.2 && lat > 54 && lat < 55.5);
-  return {
-    '#Kaliningrad': { type: 'MultiPolygon', coordinates: polys.filter(isKaliningrad) },
-    '#Russia': { type: 'MultiPolygon', coordinates: polys.filter((p) => !isKaliningrad(p)) },
-  };
+const seedXY = Object.fromEntries(Object.entries(SEEDS).map(([tid, ll]) => [tid, flat(ll)]));
+function owner(p) {
+  const key = `${p.admin}|${p.name}`;
+  if (EXCEPT[key]) return EXCEPT[key];
+  if (p.admin === 'Italy' && ITALY_REGION[p.region]) return ITALY_REGION[p.region];
+  const options = COUNTRY[p.admin];
+  if (!options) return 'NEUTRAL';
+  if (options.length === 1) return options[0];
+  const here = flat([p.longitude, p.latitude]);
+  return options.map((tid) => [Math.hypot(here[0] - seedXY[tid][0], here[1] - seedXY[tid][1]), tid]).sort((a, b) => a[0] - b[0])[0][1];
 }
-const special = russiaParts();
+for (const k of Object.keys(EXCEPT)) {
+  const [admin, name] = k.split('|');
+  if (!provinces.some((f) => f.properties.admin === admin && f.properties.name === name)) throw new Error(`No province ${k}`);
+}
 
-// Project a country to board coordinates. Returns polygon-clipping's MultiPolygon form.
-function projected(name) {
-  const geometry = special[name] || byName[name]?.geometry;
-  if (!geometry) throw new Error(`No country named ${name}`);
-  const out = geoProject({ type: 'Feature', geometry }, projection);
+// Only what can appear on the board.
+const near = provinces.filter((f) => {
+  const [x0, y0, x1, y1] = f.bbox;
+  return f.geometry && x1 > -16 && x0 < 62 && y1 > 22 && y0 < 74 && f.properties.longitude > -20 && f.properties.longitude < 62;
+});
+const topo = presimplify(topology({ p: { type: 'FeatureCollection', features: near.map((f) => ({ type: 'Feature', properties: { t: owner(f.properties) }, geometry: f.geometry })) } }, 1e5));
+const simple = simplify(topo, quantile(topo, KEEP)); // quantile() ranks from the heaviest point down
+
+// d3 reads ring direction on the sphere: a ring drawn the wrong way round means "everything but".
+function fixWinding(multi) {
+  return { type: 'MultiPolygon', coordinates: multi.coordinates.map((poly) => (geoArea({ type: 'Polygon', coordinates: poly }) > 2 * Math.PI ? poly.map((ring) => ring.slice().reverse()) : poly)) };
+}
+function shapeOf(tid) {
+  const geoms = simple.objects.p.geometries.filter((g) => g.properties.t === tid);
+  if (!geoms.length) return [];
+  const out = geoProject({ type: 'Feature', geometry: fixWinding(merge(simple, geoms)) }, projection);
   if (!out || !out.geometry) return [];
   const g = out.geometry;
   const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
   return polys.filter((p) => p[0].length >= 4);
 }
-
-const boardRect = [[[0, 0], [BOARD.w, 0], [BOARD.w, BOARD.h], [0, BOARD.h], [0, 0]]];
-const onBoard = (multi) => (multi.length ? polygonClipping.intersection(multi, [boardRect]) : []);
-const union = (list) => (list.length ? polygonClipping.union(...list.filter((m) => m.length)) : []);
-
-// ---------- cut the blocks into territories ----------
-
 const shapes = {};
-const used = new Set();
-for (const [names, tids] of BLOCKS) {
-  names.forEach((n) => used.add(n.startsWith('#') ? 'Russia' : n));
-  const land = onBoard(union(names.map(projected)));
-  if (tids.length === 1) { shapes[tids[0]] = land; continue; }
-  const pts = tids.map((tid) => projection(SEEDS[tid]));
-  const voronoi = Delaunay.from(pts).voronoi([-500, -500, BOARD.w + 500, BOARD.h + 500]);
-  tids.forEach((tid, i) => {
-    const cell = voronoi.cellPolygon(i);
-    shapes[tid] = polygonClipping.intersection(land, [[cell]]);
-  });
-}
-const neutral = onBoard(union(countries.filter((f) => !used.has(f.properties.name)).map((f) => projected(f.properties.name))));
+for (const tid of Object.keys(SEEDS)) shapes[tid] = shapeOf(tid);
+const neutral = shapeOf('NEUTRAL');
 
 // Drop specks too small to see, and round to half a pixel.
 const round = (v) => Math.round(v * 2) / 2;
@@ -171,7 +199,7 @@ for (const tid of Object.keys(SEEDS)) {
   const multi = tidy(shapes[tid] || [], 6);
   if (!multi.length) throw new Error(`${tid} has no land on the board`);
   shapes[tid] = multi;
-  const [x, y] = labelPoint(multi, projection(SEEDS[tid]));
+  const [x, y] = LABEL_AT[tid] ? flat(LABEL_AT[tid]).map(Math.round) : labelPoint(multi, flat(SEEDS[tid]));
   GEO[tid] = { x, y, d: toPath(multi) };
 }
 const neutralPath = toPath(tidy(neutral, 10));
@@ -216,8 +244,8 @@ const landEdges = Object.entries(touch).filter(([, n]) => n >= MIN_BORDER)
 // ---------- write ----------
 
 const lines = [
-  '// GENERATED by tools/build-map.mjs from Natural Earth outlines. Do not edit by hand:',
-  '// change the seeds or blocks in that script and run "npm run build:map".',
+  '// GENERATED by tools/build-map.mjs from Natural Earth province outlines (public domain).',
+  '// Do not edit by hand: change the centres or exceptions in that script and run "npm run build:map".',
   '',
   `export const BOARD = ${JSON.stringify(BOARD)};`,
   '',

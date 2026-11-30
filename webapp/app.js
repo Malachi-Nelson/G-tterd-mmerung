@@ -274,6 +274,16 @@ function pickHtml() {
 
 const CW = 46, CH = 28; // unit counter size on the board
 
+// Unit silhouettes, drawn in a 20 x 13 box.
+const ARM_ICON = {
+  // steel helmet, side on
+  helmet: 'M2.5,9.5 C2.5,3.8 6,1.2 10,1.2 C14.2,1.2 17,4 17.2,8 L19.2,10.6 L19,11.8 L1.2,11.8 L1,10.6 Z',
+  // tank: gun, turret, hull, track
+  tank: 'M11.5,2.6 H19.5 V4 H11.5 Z M6,1.6 H12.2 L13,5 H5.2 Z M2.2,5.4 H16.2 L18.6,8 H0.8 Z M2.6,8.4 H16.8 A2,2 0 0 1 16.8,12.4 H2.6 A2,2 0 0 1 2.6,8.4 Z',
+  // field gun: barrel, shield, wheel, trail
+  gun: 'M7,5.2 L19.4,1.4 L19.9,3 L7.6,6.9 Z M6.4,3 L8.4,2.6 L9.4,8.6 L7.4,9 Z M7.6,6 A3.4,3.4 0 1 1 7.5,6 Z M4.6,9.6 L0.6,12.4 L0.2,11.4 L4,8.6 Z',
+};
+
 function counterSvg(T, t) {
   const total = unitCount(t);
   const x = T.x - CW / 2, y = T.y - CH / 2;
@@ -282,14 +292,11 @@ function counterSvg(T, t) {
   if (total === 0) {
     return `${out}<rect class="counter empty" x="${T.x - 9}" y="${T.y - 6}" width="18" height="12"/>`;
   }
-  // NATO-style branch box: a cross for infantry, an oval when armor is the larger part.
-  const armored = t.arm * 2 >= total;
-  const bx = x + 4, by = y + 5, bw = 17, bh = 11;
-  const symbol = armored
-    ? `<ellipse cx="${bx + bw / 2}" cy="${by + bh / 2}" rx="5.5" ry="3"/>`
-    : `<path d="M${bx},${by}L${bx + bw},${by + bh}M${bx + bw},${by}L${bx},${by + bh}"/>`;
-  out += `<rect class="counter" x="${x}" y="${y}" width="${CW}" height="${CH}" fill="${NATIONS[t.owner].color}"/>
-    <g class="branch"><rect x="${bx}" y="${by}" width="${bw}" height="${bh}"/>${symbol}</g>
+  // A silhouette of the main arm: helmet for infantry, tank when armor is at least half the
+  // force, field gun when artillery is.
+  const kind = t.art * 2 >= total ? 'gun' : t.arm * 2 >= total ? 'tank' : 'helmet';
+  out += `<rect class="counter" x="${x}" y="${y}" width="${CW}" height="${CH}" rx="3" fill="${NATIONS[t.owner].color}"/>
+    <path class="arm" transform="translate(${x + 3.5},${y + 3.5})" d="${ARM_ICON[kind]}"/>
     <text class="strength" x="${x + CW - 4}" y="${y + 15}">${total}</text>
     <text class="mix" x="${T.x}" y="${y + CH - 3}">${t.inf}·${t.arm}·${t.art}</text>`;
   return out;

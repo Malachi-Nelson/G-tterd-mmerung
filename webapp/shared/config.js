@@ -48,8 +48,8 @@ export const CONFIG = {
     SOV: {
       unitCost: { inf: 2 },
       // Industry multiplier grows through the war: weak first week, strongest late.
-      ramp: { start: 0.45, step: 0.1, everyTicks: 21, max: 0.85 },
-      text: 'Mass mobilisation: infantry costs 2. Industry starts at 45% and grows 10% every week up to 85%.',
+      ramp: { start: 0.45, step: 0.1, everyTicks: 21, max: 0.75 },
+      text: 'Mass mobilisation: infantry costs 2. Industry starts at 45% and grows 10% every week up to 75%.',
     },
     UK: { airStrikes: 2, text: 'Royal Air Force: two air strikes per tick. Home islands can only be reached by sea.' },
     FRA: { infDef: 1.3, armAtk: 0.85, text: 'Fortress army: infantry defends 30% better, armor attacks 15% worse. Starts fortified.' },
