@@ -43,11 +43,11 @@ const T = [
   ['ENG', 'London', 335, 295, 'city', 6, 'UK', [5, 0, 1], 2],
   ['EGY', 'Egypt', 770, 770, 'desert', 2, 'UK', [3, 1, 0], 0],
   // France
-  ['PAR', 'Paris', 385, 385, 'city', 6, 'FRA', [10, 2, 1], 3],
-  ['NOR', 'Normandy', 305, 375, 'plain', 2, 'FRA', [5, 0, 0], 2],
-  ['LOR', 'Lorraine', 450, 400, 'forest', 3, 'FRA', [7, 0, 1], 3],
+  ['PAR', 'Paris', 385, 385, 'city', 6, 'FRA', [11, 2, 2], 3],
+  ['NOR', 'Normandy', 305, 375, 'plain', 3, 'FRA', [6, 0, 0], 2],
+  ['LOR', 'Lorraine', 450, 400, 'forest', 3, 'FRA', [8, 0, 1], 3],
   ['LYO', 'Lyon', 420, 470, 'plain', 3, 'FRA', [6, 0, 1], 2],
-  ['AQU', 'Aquitaine', 325, 470, 'plain', 2, 'FRA', [4, 0, 0], 1],
+  ['AQU', 'Aquitaine', 325, 470, 'plain', 3, 'FRA', [5, 0, 0], 1],
   ['MRS', 'Marseille', 425, 545, 'city', 3, 'FRA', [5, 0, 0], 2],
   ['ALG', 'Algeria', 380, 725, 'desert', 1, 'FRA', [2, 0, 0], 0],
   ['TUN', 'Tunisia', 490, 725, 'desert', 1, 'FRA', [2, 0, 0], 0],
@@ -112,10 +112,10 @@ const C = (a, b) => [a, b, 'convoy'];
 const SEA_EDGES = [
   // The Channel and the North Sea
   S('ENG', 'NOR'), S('ENG', 'BNL'), S('SCO', 'NRW'),
-  // The Baltic approaches
-  S('DEN', 'NRW'), S('DEN', 'SWE'),
+  // The Baltic: the approaches, and the sea road to East Prussia past the Polish corridor
+  S('DEN', 'NRW'), S('DEN', 'SWE'), S('BER', 'PRU'),
   // The Mediterranean
-  S('MRS', 'ALG'), S('TUN', 'SIC'), S('SIC', 'LIB'), S('NAP', 'ALB'), S('GRE', 'EGY'), S('TUR', 'EGY'),
+  S('MRS', 'ALG'), S('TUN', 'SIC'), S('SIC', 'LIB'), S('NAP', 'SIC'), S('NAP', 'ALB'), S('GRE', 'EGY'), S('TUR', 'EGY'),
   // Britain's lifeline to Egypt
   C('ENG', 'EGY'),
 ];

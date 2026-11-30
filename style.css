@@ -58,8 +58,7 @@ input[type=text] { font: inherit; padding: 10px; border-radius: 8px; border: 1px
 #map .lane.convoy { stroke-dasharray: 2 8; opacity: 0.45; }
 #map .counter { stroke: #12130d; stroke-width: 1.8; filter: drop-shadow(0 1.5px 1px rgba(0,0,0,0.55)); }
 #map .counter.empty { fill: none; stroke: #12130d; stroke-opacity: 0.5; stroke-dasharray: 3 2; filter: none; }
-#map .branch rect { fill: #efe9d3; stroke: #12130d; stroke-width: 1.2; }
-#map .branch path, #map .branch ellipse { fill: none; stroke: #12130d; stroke-width: 1.2; }
+#map .arm { fill: #f1ead2; stroke: #12130d; stroke-width: 0.9; stroke-linejoin: round; paint-order: stroke; }
 #map .fortpip { fill: #efe9d3; stroke: #12130d; stroke-width: 1; }
 #map .unit { cursor: pointer; }
 #map text { pointer-events: none; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
