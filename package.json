@@ -1,0 +1,14 @@
+{
+  "name": "gotterdammerung",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Götterdämmerung: Europe 1938. A slow, Risk-like war for 2-5 friends. Telegram Mini App + server.",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js --dev",
+    "test": "node --test",
+    "sim": "node tools/sim.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
