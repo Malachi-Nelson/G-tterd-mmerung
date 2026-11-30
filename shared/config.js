@@ -44,16 +44,16 @@ export const CONFIG = {
 
   // Nation traits: historical flavour on an even power budget.
   traits: {
-    GER: { armAtk: 1.25, text: 'Panzer doctrine: armor attacks 25% harder.' },
+    GER: { armAtk: 1.35, text: 'Panzer doctrine: armor attacks 35% harder.' },
     SOV: {
       unitCost: { inf: 2 },
       // Industry multiplier grows through the war: weak first week, strongest late.
-      ramp: { start: 0.4, step: 0.1, everyTicks: 21, max: 0.6 },
-      text: 'Mass mobilisation: infantry costs 2. Industry starts at 40% and grows 10% every week up to 60%.',
+      ramp: { start: 0.45, step: 0.1, everyTicks: 21, max: 0.85 },
+      text: 'Mass mobilisation: infantry costs 2. Industry starts at 45% and grows 10% every week up to 85%.',
     },
     UK: { airStrikes: 2, text: 'Royal Air Force: two air strikes per tick. Home islands can only be reached by sea.' },
     FRA: { infDef: 1.3, armAtk: 0.85, text: 'Fortress army: infantry defends 30% better, armor attacks 15% worse. Starts fortified.' },
-    ITA: { seaAttack: 0.85, text: 'Regia Marina: attacks across sea lanes lose only 15% (others lose 50%).' },
+    ITA: { seaAttack: 0.75, atk: 0.8, text: 'Regia Marina: attacks across sea lanes lose only 25% (others lose 50%). Ill-equipped army: all attacks are 20% weaker.' },
   },
   defaultAirStrikes: 1,
 

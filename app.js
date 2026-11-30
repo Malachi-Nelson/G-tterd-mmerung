@@ -4,6 +4,7 @@
 
 import { CONFIG, UNIT_TYPES } from './shared/config.js';
 import { NATIONS, MAJORS, TERRITORIES, TERR_IDS, EDGES, NEIGHBOURS, canMove, edgeKind } from './shared/map.js';
+import { GEO, NEUTRAL_LAND, BOARD } from './shared/geo.js';
 import {
   newGame, addPlayer, removePlayer, sanitizeOrders, ordersCost, unitCost, airStrikesOf, allied,
   attackStrength, defenceStrength, unitCount,
@@ -20,7 +21,7 @@ const S = {
   screen: 'loading', // loading | lobby | game
   backend: null, view: null, dev: false, practice: false,
   tab: 'map', sel: null, picking: false, draft: null, orders: [], autopilot: true,
-  vb: { x: 100, y: 30, w: 940, h: 790 }, games: [], online: false,
+  vb: { x: 0, y: 0, w: BOARD.w, h: BOARD.h }, aspect: 1.4, games: [], online: false,
 };
 
 // ---------- backends ----------
@@ -146,10 +147,9 @@ async function openPractice(fresh) {
 
 function centreOnHome() {
   const nid = S.view?.you?.nation;
-  if (!nid) { S.vb = { x: 100, y: 30, w: 940, h: 790 }; return; }
-  const c = TERRITORIES[NATIONS[nid].capital];
-  const w = 520, h = 440;
-  S.vb = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+  const c = nid ? TERRITORIES[NATIONS[nid].capital] : { x: BOARD.w / 2, y: BOARD.h / 2 };
+  const w = nid ? 620 : BOARD.w;
+  S.vb = { x: c.x - w / 2, y: c.y - (w * S.aspect) / 2, w, h: w * S.aspect };
   clampView();
 }
 
@@ -270,52 +270,96 @@ function pickHtml() {
 }
 
 // --- map ---
+// A staff map: real coastlines, territories tinted by who holds them, and a unit counter on each.
 
-const R = 19;
+const CW = 46, CH = 28; // unit counter size on the board
+
+function counterSvg(T, t) {
+  const total = unitCount(t);
+  const x = T.x - CW / 2, y = T.y - CH / 2;
+  let out = '';
+  for (let i = 0; i < t.fort; i++) out += `<rect class="fortpip" x="${x + 2 + i * 8}" y="${y - 7}" width="6" height="5"/>`;
+  if (total === 0) {
+    return `${out}<rect class="counter empty" x="${T.x - 9}" y="${T.y - 6}" width="18" height="12"/>`;
+  }
+  // NATO-style branch box: a cross for infantry, an oval when armor is the larger part.
+  const armored = t.arm * 2 >= total;
+  const bx = x + 4, by = y + 5, bw = 17, bh = 11;
+  const symbol = armored
+    ? `<ellipse cx="${bx + bw / 2}" cy="${by + bh / 2}" rx="5.5" ry="3"/>`
+    : `<path d="M${bx},${by}L${bx + bw},${by + bh}M${bx + bw},${by}L${bx},${by + bh}"/>`;
+  out += `<rect class="counter" x="${x}" y="${y}" width="${CW}" height="${CH}" fill="${NATIONS[t.owner].color}"/>
+    <g class="branch"><rect x="${bx}" y="${by}" width="${bw}" height="${bh}"/>${symbol}</g>
+    <text class="strength" x="${x + CW - 4}" y="${y + 15}">${total}</text>
+    <text class="mix" x="${T.x}" y="${y + CH - 3}">${t.inf}·${t.arm}·${t.art}</text>`;
+  return out;
+}
+
 function mapSvg() {
-  const v = S.view;
   const nid = you().nation;
   const targets = S.picking && S.sel ? new Set(NEIGHBOURS[S.sel].filter((n) => canMove(S.sel, n.id) && (terr(n.id).owner === nid || !allied(terr(n.id).owner, nid))).map((n) => n.id)) : new Set();
-  let out = '';
+  let land = '', hatch = '', lanes = '', arrows = '', units = '';
+
+  for (const tid of TERR_IDS) {
+    const t = terr(tid);
+    const cls = ['land', t.vis ? '' : 'fog', S.sel === tid ? 'sel' : '', targets.has(tid) ? 'target' : ''].join(' ');
+    const fill = t.owner ? NATIONS[t.owner].color : '#565a4e';
+    land += `<path class="${cls}" data-id="${tid}" d="${GEO[tid].d}" fill="${fill}"/>`;
+    if (!t.vis) hatch += `<path class="hatch" d="${GEO[tid].d}"/>`;
+  }
+  // Selection outlines go on top so neighbours cannot cover them.
+  let marks = '';
+  for (const tid of targets) marks += `<path class="mark target" d="${GEO[tid].d}"/>`;
+  if (S.sel) marks += `<path class="mark sel" d="${GEO[S.sel].d}"/>`;
+  if (S.draft?.type === 'move') marks += `<path class="mark target" d="${GEO[S.draft.to].d}"/>`;
   for (const [a, b, kind] of EDGES) {
+    if (kind === 'land') continue;
     const A = TERRITORIES[a], B = TERRITORIES[b];
-    out += `<line class="edge ${kind}" x1="${A.x}" y1="${A.y}" x2="${B.x}" y2="${B.y}"/>`;
+    lanes += `<line class="lane ${kind}" x1="${A.x}" y1="${A.y}" x2="${B.x}" y2="${B.y}"/>`;
   }
   for (const o of S.orders) {
-    if (o.type === 'move') {
-      const A = TERRITORIES[o.from], B = TERRITORIES[o.to];
-      const dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1;
-      const x1 = A.x + (dx / len) * R, y1 = A.y + (dy / len) * R, x2 = B.x - (dx / len) * (R + 8), y2 = B.y - (dy / len) * (R + 8);
-      const cls = terr(o.to).owner === nid ? 'move' : 'attack';
-      out += `<line class="arrow ${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#head-${cls})"/>`;
-    }
+    if (o.type !== 'move') continue;
+    const A = TERRITORIES[o.from], B = TERRITORIES[o.to];
+    const dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1;
+    const x1 = A.x + (dx / len) * 20, y1 = A.y + (dy / len) * 20, x2 = B.x - (dx / len) * 30, y2 = B.y - (dy / len) * 30;
+    const cls = terr(o.to).owner === nid ? 'move' : 'attack';
+    arrows += `<line class="arrow ${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#head-${cls})"/>`;
   }
   for (const tid of TERR_IDS) {
     const T = TERRITORIES[tid];
     const t = terr(tid);
-    const owner = t.owner ? NATIONS[t.owner] : null;
-    const cls = ['terr', t.vis ? '' : 'fog', S.sel === tid ? 'sel' : '', targets.has(tid) ? 'target' : ''].join(' ');
     const isCap = MAJORS.some((m) => NATIONS[m].capital === tid);
-    const count = t.vis ? unitCount(t) : '?';
-    let pips = '';
-    if (t.vis) for (let i = 0; i < t.fort; i++) pips += `<rect class="pip" x="${T.x - 9 + i * 7}" y="${T.y - R - 7}" width="5" height="5"/>`;
-    const air = S.orders.some((o) => o.type === 'air' && o.terr === tid) ? `<circle class="airmark" cx="${T.x}" cy="${T.y}" r="${R + 10}"/>` : '';
-    out += `<g class="${cls}" data-id="${tid}">
-      ${isCap ? `<circle class="cap" cx="${T.x}" cy="${T.y}" r="${R + 5}"/>` : ''}${air}
-      <circle class="body" cx="${T.x}" cy="${T.y}" r="${R}" fill="${owner ? owner.color : '#2a3035'}"/>${pips}
-      <text x="${T.x}" y="${T.y + 5}">${count}</text>
-      <text class="name" x="${T.x}" y="${T.y + R + 13}">${esc(T.name)}</text></g>`;
+    const air = S.orders.some((o) => o.type === 'air' && o.terr === tid) ? `<circle class="airmark" cx="${T.x}" cy="${T.y}" r="34"/>` : '';
+    units += `<g class="unit" data-id="${tid}">${air}${t.vis ? counterSvg(T, t) : ''}
+      <text class="name${isCap ? ' cap' : ''}" x="${T.x}" y="${T.y + (t.vis ? CH / 2 + 12 : 4)}">${isCap ? '★ ' : ''}${esc(T.name.toUpperCase())}</text></g>`;
   }
+  let grid = '';
+  for (let x = 0; x <= BOARD.w; x += 100) grid += `M${x},-200V${BOARD.h + 200}`;
+  for (let y = 0; y <= BOARD.h; y += 100) grid += `M-300,${y}H${BOARD.w + 300}`;
   const { x, y, w, h } = S.vb;
-  return `<svg id="map" viewBox="${x} ${y} ${w} ${h}" xmlns="http://www.w3.org/2000/svg">
+  return `<svg id="map" viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
     <defs>
-      <marker id="head-move" markerWidth="5" markerHeight="5" refX="2.5" refY="2.5" orient="auto"><path d="M0,0 L5,2.5 L0,5 z" fill="#e8e4d8"/></marker>
-      <marker id="head-attack" markerWidth="5" markerHeight="5" refX="2.5" refY="2.5" orient="auto"><path d="M0,0 L5,2.5 L0,5 z" fill="#c8553d"/></marker>
-    </defs>${out}</svg>`;
+      <marker id="head-move" markerWidth="4" markerHeight="4" refX="1.6" refY="2" orient="auto"><path d="M0,0 L4,2 L0,4 z" fill="#f1ead2"/></marker>
+      <marker id="head-attack" markerWidth="4" markerHeight="4" refX="1.6" refY="2" orient="auto"><path d="M0,0 L4,2 L0,4 z" fill="#c23b2a"/></marker>
+      <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#14160f" stroke-width="2.4" opacity="0.55"/></pattern>
+    </defs>
+    <rect class="sea" x="-600" y="-600" width="${BOARD.w + 1200}" height="${BOARD.h + 1200}"/>
+    <path class="grid" d="${grid}"/>
+    <path class="neutral" d="${NEUTRAL_LAND}"/>
+    ${land}${hatch}${marks}${lanes}${arrows}${units}</svg>`;
 }
 
 function renderMap() {
-  $('main').innerHTML = `<div id="mapwrap">${mapSvg()}<div id="zoom"><button data-zoom="in">+</button><button data-zoom="out">−</button><button data-zoom="home">⌂</button></div></div><div id="sheet">${sheetHtml()}</div>`;
+  $('main').innerHTML = `<div id="mapwrap"><div id="zoom"><button data-zoom="in">+</button><button data-zoom="out">−</button><button data-zoom="home">⌂</button></div></div><div id="sheet">${sheetHtml()}</div>`;
+  const wrap = $('mapwrap');
+  const aspect = wrap.clientHeight / Math.max(1, wrap.clientWidth);
+  if (aspect > 0.2 && Math.abs(aspect - S.aspect) > 0.01) {
+    const cx = S.vb.x + S.vb.w / 2, cy = S.vb.y + S.vb.h / 2;
+    S.aspect = aspect;
+    S.vb.h = S.vb.w * aspect; S.vb.x = cx - S.vb.w / 2; S.vb.y = cy - S.vb.h / 2;
+    clampView();
+  }
+  wrap.insertAdjacentHTML('afterbegin', mapSvg());
   bindMap();
 }
 
@@ -394,10 +438,13 @@ function sheetHtml() {
 // pan and zoom by moving the SVG viewBox
 function clampView() {
   const vb = S.vb;
-  vb.w = Math.min(1040, Math.max(260, vb.w));
-  vb.h = vb.w * 0.84;
-  vb.x = Math.min(1060 - vb.w * 0.5, Math.max(60 - vb.w * 0.5, vb.x));
-  vb.y = Math.min(840 - vb.h * 0.5, Math.max(-vb.h * 0.5, vb.y));
+  const cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
+  // Never zoom out past the whole board, whichever way the screen is turned.
+  const maxW = Math.min(BOARD.w, BOARD.h / S.aspect);
+  vb.w = Math.min(maxW, Math.max(260, vb.w));
+  vb.h = vb.w * S.aspect;
+  vb.x = Math.min(BOARD.w - vb.w, Math.max(0, cx - vb.w / 2));
+  vb.y = Math.min(BOARD.h - vb.h, Math.max(0, cy - vb.h / 2));
 }
 function setViewBox() {
   const svg = $('map');
@@ -406,7 +453,7 @@ function setViewBox() {
 function zoomBy(factor, cx, cy) {
   const vb = S.vb;
   const px = cx ?? vb.x + vb.w / 2, py = cy ?? vb.y + vb.h / 2;
-  const w = Math.min(1040, Math.max(260, vb.w * factor));
+  const w = Math.min(BOARD.w, BOARD.h / S.aspect, Math.max(260, vb.w * factor));
   const k = w / vb.w;
   vb.x = px - (px - vb.x) * k; vb.y = py - (py - vb.y) * k; vb.w = w;
   clampView(); setViewBox();
@@ -442,7 +489,7 @@ function bindMap() {
   wrap.addEventListener('wheel', (e) => { e.preventDefault(); zoomBy(e.deltaY > 0 ? 1.15 : 0.87); }, { passive: false });
   svg.addEventListener('click', (e) => {
     if (moved > 8) return;
-    const g = e.target.closest('.terr');
+    const g = e.target.closest('[data-id]');
     if (!g) { S.sel = null; S.picking = false; S.draft = null; render(); return; }
     tapTerritory(g.dataset.id);
   });
