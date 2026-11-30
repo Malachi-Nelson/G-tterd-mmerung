@@ -10,12 +10,20 @@
     "test": "node --test",
     "sim": "node tools/sim.mjs",
     "cf:dev": "wrangler dev --var DEV_AUTH:1",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "build:map": "node tools/build-map.mjs"
   },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
+    "d3-delaunay": "^6.0.6",
+    "d3-geo": "^3.1.2",
+    "d3-geo-projection": "^4.0.1",
+    "d3-polygon": "^3.0.2",
+    "polygon-clipping": "^0.15.7",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2",
     "wrangler": "^4.169.1"
   }
 }

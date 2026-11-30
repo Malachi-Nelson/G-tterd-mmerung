@@ -104,6 +104,7 @@ disk on sleep loses the war.
 | Supply | Land cut off from your capital fights at half strength and pays nothing. |
 | Industry | One resource. Your homeland pays in full, conquered land pays half. Units are raised in supplied territories with Industry 3 or more. |
 | Capitals | A nation defending its own capital fights 50% harder. Lose it and your government is in exile: no Industry until you take it back. |
+| The map | Territories have their real shape, and a land border in the picture is a land border in the rules. Dashed lines are sea lanes; the dotted line is Britain's convoy route to Egypt. Each territory carries a unit counter: total strength, then infantry·armor·artillery. Squares above a counter are fort levels. |
 | Fog of war | You see your own and your allies' land and everything next to it. Who holds each capital is public. |
 | Missed ticks | Your staff (the AI) plays for you in the doctrine you set: aggressive, opportunist or defensive, with a never-attack list. |
 | Winning | Every AI great power must lose its capital. Then the war ends when every player still holding their own capital votes for peace on the same tick, or only one is left. No more than half the starting players can share the win. Exiles cannot win. |
@@ -113,7 +114,7 @@ The browser and the server read the same files, so one edit changes practice and
 
 ## What is in, what is next
 
-Build 1 is the core war: the map of Europe and North Africa (52 territories), hidden simultaneous
+Build 1 is the core war: the map of Europe and North Africa (51 territories, real coastlines), hidden simultaneous
 orders, the tick clock, combat, supply, capitals and exile status, fog of war, AI nations, the
 doctrine AI for missed ticks, the Telegram bot and its recaps.
 
@@ -144,10 +145,11 @@ The Cloudflare version was run in Cloudflare's local runtime: sign-in refusals, 
 orders, fog of war, three ticks fired by the real alarm clock, settings, resigning, and the bot's
 command handling. It has not yet been deployed to a real Cloudflare account.
 
-Balance was tuned with AI-against-AI wars only. In those, every great power usually keeps its
-capital through the first week, Germany and France (in the middle, with the most neighbours) are
-the ones most often knocked out by week four, and the USSR is the strongest power at the end of
-about two wars in three. Real players and real diplomacy will shift that.
+Balance was tuned with AI-against-AI wars only. In 200 of those, every great power usually keeps
+its capital through the first week. By week four Germany and France (in the middle, with the
+most neighbours) have lost theirs in about four wars in ten, and Italy, safe behind the Alps
+with the Balkans to grow into, is the strongest power at the end of about half. Real players and
+real diplomacy will shift that.
 
 Not yet checked, because it needs your accounts and devices: running inside Telegram with a real
 bot token, and feel on a real phone.
@@ -161,6 +163,9 @@ bot token, and feel on a real phone.
 - **Armor redeployment.** The rules let armor move two territories through its own land; the page
   only offers one-step moves so far.
 - **Balance.** Tuned with bots only (see above).
+- **Borders.** Coastlines and most outer borders are real (Natural Earth data). Borders inside a
+  country are straight cuts between regional centres, and the 1938 frontiers of Germany, Poland
+  and the USSR are approximated from modern ones.
 
 ## Where things are
 
@@ -171,4 +176,5 @@ worker/            the Cloudflare Workers server (wrangler.jsonc configures it)
 server/            the Node server: sign-in, secret orders, tick clock, Telegram bot, saving
 tests/             npm test
 tools/sim.mjs      AI-against-AI wars
+tools/build-map.mjs  rebuilds webapp/shared/geo.js (shapes and land borders): npm install, npm run build:map
 ```

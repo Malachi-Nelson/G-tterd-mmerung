@@ -126,6 +126,7 @@ export function attackStrength(state, nid, units, from, to, { supplied, air = fa
   let s = (units.inf || 0) * CONFIG.units.inf.atk
     + (units.arm || 0) * CONFIG.units.arm.atk * terrain.armAtk * (tr.armAtk || 1)
     + (units.art || 0) * CONFIG.units.art.atk;
+  s *= tr.atk || 1;
   if (edgeKind(from, to) === 'sea') s *= tr.seaAttack ?? CONFIG.seaAttack;
   const sup = supplied || suppliedSet(state, nid);
   if (!sup.has(from)) s *= CONFIG.unsupplied;

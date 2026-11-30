@@ -93,7 +93,7 @@ test('a cut-off territory fights at half strength and pays nothing', () => {
 test('losing the capital means exile; retaking it ends exile', () => {
   const s = newGame();
   s.terr.WAR.inf = 0; s.terr.WAR.art = 0;
-  let r = resolveTick(s, { GER: [{ type: 'move', from: 'BER', to: 'WAR', inf: 2 }] });
+  let r = resolveTick(s, { GER: [{ type: 'move', from: 'SIL', to: 'WAR', inf: 2 }] });
   assert.ok(s.nations.POL.exile);
   assert.ok(r.events.includes('Warsaw has fallen to Germany.'));
   s.terr.WAR.inf = 0; s.terr.WAR.arm = 0; s.terr.WAR.art = 0;

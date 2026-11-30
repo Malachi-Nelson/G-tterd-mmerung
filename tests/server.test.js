@@ -59,8 +59,8 @@ test('online war: join, secret orders, fog, tick on the clock, save and reload',
     const james = (await post('state', { guest: 'james', game: code })).json.view;
     assert.equal(james.you.orders, null);
     assert.equal(JSON.stringify(james).includes('KRA","inf":4'), false);
-    assert.equal(james.terr.HAM.vis, false);
-    assert.equal(james.terr.HAM.inf, undefined);
+    assert.equal(james.terr.DEN.vis, false);
+    assert.equal(james.terr.DEN.inf, undefined);
     assert.equal(james.terr.RUH.vis, true);
 
     // Nothing happens before the clock runs out; then exactly one tick resolves.
