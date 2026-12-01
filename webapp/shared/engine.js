@@ -12,13 +12,24 @@ export function newGame({ id = 'local', seed = 1, tickHours = CONFIG.tickHours }
     startPlayers: 0, nations: {}, terr: {}, players: {}, log: [], history: [],
   };
   for (const nid of Object.keys(NATIONS)) {
-    state.nations[nid] = { treasury: CONFIG.startTreasury, exile: false, controller: null };
+    state.nations[nid] = { treasury: CONFIG.startTreasury, exile: false, controller: null, base: { pad: 0, reactor: 0, turret: 0 }, tier: { inf: 1, arm: 1, art: 1 } };
   }
   for (const tid of TERR_IDS) {
     const t = TERRITORIES[tid];
-    state.terr[tid] = { owner: t.owner, inf: t.inf, arm: t.arm, art: t.art, fort: t.fort, aa: 0 };
+    state.terr[tid] = { owner: t.owner, inf: t.inf, arm: t.arm, art: t.art, fort: t.fort, aa: 0, dug: 0 };
   }
   state.history.push(snapshotOwners(state));
+  return state;
+}
+
+// Bring a war saved by an older build up to date. Safe to call on any state, any number of times.
+export function upgradeState(state) {
+  if (!state || !state.nations || !state.terr) return state;
+  for (const n of Object.values(state.nations)) {
+    n.base ||= { pad: 0, reactor: 0, turret: 0 };
+    n.tier ||= { inf: 1, arm: 1, art: 1 };
+  }
+  for (const t of Object.values(state.terr)) if (t.dug === undefined) t.dug = 0;
   return state;
 }
 
@@ -102,6 +113,7 @@ export function territoryYield(nid, tid) {
 export function incomeOf(state, nid, supplied = suppliedSet(state, nid)) {
   let sum = 0;
   for (const tid of supplied) sum += territoryYield(nid, tid);
+  if (supplied.size) sum += (state.nations[nid]?.base?.pad || 0) * CONFIG.base.buildings.pad.industry;
   return Math.floor(sum * industryMultiplier(state, nid));
 }
 
@@ -120,12 +132,39 @@ export function unitCount(u) {
 // ---------- strength ----------
 
 // Strength of `units` of nation nid attacking from `from` into `to`.
-export function attackStrength(state, nid, units, from, to, { supplied, air = false } = {}) {
+// --- base and upgrades ---
+
+export function warLevel(state, nid) {
+  return state.nations[nid]?.base?.reactor || 0;
+}
+
+// The tier a unit type actually fights at: what was bought, held back by the War Level.
+export function effTier(state, nid, type) {
+  const bought = state.nations[nid]?.tier?.[type] || 1;
+  return Math.min(bought, 1 + warLevel(state, nid));
+}
+
+export function baseSlotsUsed(base) {
+  return (base?.pad || 0) + (base?.reactor || 0) + (base?.turret || 0);
+}
+
+const tierMult = (state, nid, type) => 1 + CONFIG.tierBonus * (effTier(state, nid, type) - 1);
+
+// How much harder `type` fights against an enemy force `versus`, from the counter triangle.
+function counterMult(type, versus) {
+  const n = versus ? unitCount(versus) : 0;
+  if (!n) return 1;
+  return 1 + CONFIG.counterBonus * ((versus[CONFIG.beats[type]] || 0) / n);
+}
+
+// Strength of `units` of nation nid attacking from `from` into `to`.
+// versus: the defending force, for the counter triangle (defaults to whoever is there).
+export function attackStrength(state, nid, units, from, to, { supplied, air = false, versus } = {}) {
   const tr = CONFIG.traits[nid] || {};
   const terrain = CONFIG.terrain[TERRITORIES[to].terrain];
-  let s = (units.inf || 0) * CONFIG.units.inf.atk
-    + (units.arm || 0) * CONFIG.units.arm.atk * terrain.armAtk * (tr.armAtk || 1)
-    + (units.art || 0) * CONFIG.units.art.atk;
+  const foe = versus === undefined ? state.terr[to] : versus;
+  const part = (type, extra = 1) => (units[type] || 0) * CONFIG.units[type].atk * extra * tierMult(state, nid, type) * counterMult(type, foe);
+  let s = part('inf') + part('arm', terrain.armAtk * (tr.armAtk || 1)) + part('art');
   s *= tr.atk || 1;
   if (edgeKind(from, to) === 'sea') s *= tr.seaAttack ?? CONFIG.seaAttack;
   const sup = supplied || suppliedSet(state, nid);
@@ -135,22 +174,86 @@ export function attackStrength(state, nid, units, from, to, { supplied, air = fa
 }
 
 // Strength of whoever holds `tid` defending it. attackerArt = artillery pieces in the attack;
-// each one cancels a fort level for that battle.
-export function defenceStrength(state, tid, { attackerArt = 0, air = false, supplied } = {}) {
+// each one cancels a fort level for that battle. versus: the attacking force, for the triangle.
+export function defenceStrength(state, tid, { attackerArt = 0, air = false, supplied, versus } = {}) {
   const t = state.terr[tid];
   const nid = t.owner;
   const tr = CONFIG.traits[nid] || {};
   const terrain = CONFIG.terrain[TERRITORIES[tid].terrain];
-  let s = t.inf * CONFIG.units.inf.def * terrain.infDef * (tr.infDef || 1)
-    + t.arm * CONFIG.units.arm.def
-    + t.art * CONFIG.units.art.def;
+  const part = (type, extra = 1) => (t[type] || 0) * CONFIG.units[type].def * extra * tierMult(state, nid, type) * counterMult(type, versus);
+  let s = part('inf', terrain.infDef * (tr.infDef || 1)) + part('arm') + part('art');
   s *= terrain.def;
   s *= 1 + CONFIG.fortBonus * Math.max(0, t.fort - attackerArt);
-  if (NATIONS[nid].capital === tid) s *= CONFIG.capitalDefence;
+  if (NATIONS[nid].capital === tid) s *= CONFIG.capitalDefence * (1 + CONFIG.base.buildings.turret.defence * (state.nations[nid]?.base?.turret || 0));
+  s *= 1 + CONFIG.dugPerTick * (t.dug || 0);
   const sup = supplied || suppliedSet(state, nid);
   if (!sup.has(tid)) s *= CONFIG.unsupplied;
   if (air) s *= 1 + CONFIG.airBonus;
   return s;
+}
+
+const pct = (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
+const TYPE_WORD = { inf: 'infantry', arm: 'armor', art: 'guns' };
+
+// The whole sum for one nation's attack on one territory, with every modifier named, so the
+// rules, the AI and the battle preview on the phone all read the same numbers.
+// groups: [{ from, units }]. Returns { A, D, notes: [{ side: 'atk' | 'def', text }], sent }.
+export function assessAttack(state, nid, groups, to, { air = false, defAir = false, supplied, defSupplied } = {}) {
+  const t = state.terr[to];
+  const notes = [];
+  const sup = supplied || suppliedSet(state, nid);
+  const sent = { inf: 0, arm: 0, art: 0 };
+  for (const g of groups) for (const k of UNIT_TYPES) sent[k] += g.units[k] || 0;
+  let A = 0;
+  for (const g of groups) A += attackStrength(state, nid, g.units, g.from, to, { supplied: sup, versus: t });
+
+  // Name the counters that matter, both ways.
+  const defN = unitCount(t), atkN = unitCount(sent);
+  for (const type of UNIT_TYPES) {
+    const prey = CONFIG.beats[type];
+    if (sent[type] && defN && t[prey]) notes.push({ side: 'atk', text: `Your ${TYPE_WORD[type]} counter their ${TYPE_WORD[prey]} ${pct(CONFIG.counterBonus * t[prey] / defN)}` });
+    if (t[type] && atkN && sent[prey]) notes.push({ side: 'def', text: `Their ${TYPE_WORD[type]} counter your ${TYPE_WORD[prey]} ${pct(CONFIG.counterBonus * sent[prey] / atkN)}` });
+  }
+  const terrainName = TERRITORIES[to].terrain;
+  const terrain = CONFIG.terrain[terrainName];
+  if (sent.arm && terrain.armAtk !== 1) notes.push({ side: 'atk', text: `Armor on ${terrainName} ground ${pct(terrain.armAtk - 1)}` });
+  if (t.inf && terrain.infDef !== 1) notes.push({ side: 'def', text: `Infantry holding ${terrainName} ${pct(terrain.infDef - 1)}` });
+  if (terrain.def !== 1) notes.push({ side: 'def', text: `Mountain ground ${pct(terrain.def - 1)}` });
+  if (groups.some((g) => edgeKind(g.from, to) === 'sea')) notes.push({ side: 'atk', text: 'Landing from the sea: that column fights well below strength' });
+  if (groups.some((g) => !sup.has(g.from))) notes.push({ side: 'atk', text: 'A column is cut off from supply: half strength' });
+  const directions = new Set(groups.map((g) => g.from)).size;
+  if (directions > 1) {
+    const bonus = Math.min(CONFIG.flankMax, CONFIG.flank * (directions - 1));
+    A *= 1 + bonus;
+    notes.push({ side: 'atk', text: `Flanking from ${directions} sides ${pct(bonus)}` });
+  }
+  if (air) {
+    const bonus = Math.max(CONFIG.airMin, CONFIG.airBonus - CONFIG.aaPerLevel * t.aa);
+    A *= 1 + bonus;
+    notes.push({ side: 'atk', text: `Air strike ${pct(bonus)}${t.aa ? ' (cut by anti-air)' : ''}` });
+  }
+
+  const D = defenceStrength(state, to, { attackerArt: sent.art, air: defAir, supplied: defSupplied, versus: sent });
+  const effFort = Math.max(0, t.fort - sent.art);
+  if (t.fort) notes.push({ side: 'def', text: effFort ? `Fortified ${pct(CONFIG.fortBonus * effFort)}${effFort < t.fort ? ' (your guns cancel part)' : ''}` : 'Forts cancelled by your guns' });
+  if (NATIONS[t.owner].capital === to) {
+    const turrets = state.nations[t.owner]?.base?.turret || 0;
+    notes.push({ side: 'def', text: `Defending their capital ${pct(CONFIG.capitalDefence * (1 + CONFIG.base.buildings.turret.defence * turrets) - 1)}${turrets ? ' (with turrets)' : ''}` });
+  }
+  if (t.dug) notes.push({ side: 'def', text: `Dug in ${pct(CONFIG.dugPerTick * t.dug)}` });
+  if (defAir) notes.push({ side: 'def', text: `Their air cover ${pct(CONFIG.airBonus)}` });
+  return { A, D, notes, sent };
+}
+
+// What a garrison is worth standing where it is, against no force in particular.
+export function garrisonPower(state, tid, opts = {}) {
+  return defenceStrength(state, tid, opts);
+}
+
+// What a force is worth on the attack, against no force in particular, on plain ground.
+export function strikePower(state, nid, u) {
+  const tr = CONFIG.traits[nid] || {};
+  return UNIT_TYPES.reduce((s, type) => s + (u[type] || 0) * CONFIG.units[type].atk * tierMult(state, nid, type) * (type === 'arm' ? tr.armAtk || 1 : 1), 0) * (tr.atk || 1);
 }
 
 // ---------- orders ----------
@@ -168,6 +271,8 @@ export function sanitizeOrders(state, nid, orders) {
   const supplied = suppliedSet(state, nid);
   let money = state.nations[nid].treasury;
   let air = airStrikesOf(nid);
+  const basePlanned = [];
+  const tierPlanned = {};
   const fortPlanned = {};
   const aaPlanned = {};
   const int = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
@@ -209,6 +314,27 @@ export function sanitizeOrders(state, nid, orders) {
       money -= cost;
       planned[o.terr] = (planned[o.terr] || 0) + 1;
       clean.push({ type: o.type, terr: o.terr });
+    } else if (o.type === 'base' || o.type === 'upgrade') {
+      // The base only works while you hold your capital.
+      if (state.terr[NATIONS[nid].capital].owner !== nid) continue;
+      const n = state.nations[nid];
+      if (o.type === 'base') {
+        const def = CONFIG.base.buildings[o.build];
+        if (!def) continue;
+        const have = (n.base[o.build] || 0) + basePlanned.filter((b) => b === o.build).length;
+        if (have >= def.max || baseSlotsUsed(n.base) + basePlanned.length >= CONFIG.base.slots || def.cost > money) continue;
+        money -= def.cost;
+        basePlanned.push(o.build);
+        clean.push({ type: 'base', build: o.build });
+      } else {
+        if (!UNIT_TYPES.includes(o.unit) || tierPlanned[o.unit]) continue;
+        const next = (n.tier[o.unit] || 1) + 1;
+        const cost = CONFIG.tierCost[next];
+        if (!cost || warLevel(state, nid) < next - 1 || cost > money) continue;
+        money -= cost;
+        tierPlanned[o.unit] = true;
+        clean.push({ type: 'upgrade', unit: o.unit, cost });
+      }
     } else if (o.type === 'air') {
       if (!TERRITORIES[o.terr] || air <= 0) continue;
       if (clean.some((c) => c.type === 'air' && c.terr === o.terr)) continue;
@@ -219,12 +345,17 @@ export function sanitizeOrders(state, nid, orders) {
   return clean;
 }
 
+// An upgrade order carries its price, stamped when the order was accepted.
+const upgradeCost = (o) => o.cost || 0;
+
 export function ordersCost(nid, orders) {
   let c = 0;
   for (const o of orders) {
     if (o.type === 'build') c += unitCost(nid, o.unit) * o.n;
     else if (o.type === 'fort') c += CONFIG.fortCost;
     else if (o.type === 'aa') c += CONFIG.aaCost;
+    else if (o.type === 'base') c += CONFIG.base.buildings[o.build].cost;
+    else if (o.type === 'upgrade') c += upgradeCost(o);
   }
   return c;
 }
@@ -301,20 +432,24 @@ export function resolveTick(state, ordersByNation) {
     state.nations[nid].treasury -= ordersCost(nid, clean[nid]);
   }
 
-  // 2. Everyone marches at once. Units that leave do not defend where they were.
+  // 2. Everyone marches at once. Units that leave do not defend where they were, and a
+  // garrison that sends anyone away gives up its dug-in positions.
   const friendly = [];
   const attacks = {}; // target -> nid -> [{ from, units }]
   const air = {}; // nid -> Set(terr)
+  const disturbed = new Set(); // territories that will not dig in further this tick
   for (const nid of Object.keys(NATIONS)) {
     air[nid] = new Set();
     for (const o of clean[nid]) {
       if (o.type === 'air') air[nid].add(o.terr);
       if (o.type !== 'move') continue;
       const src = state.terr[o.from];
-      const units = { inf: o.inf, arm: o.arm, art: o.art };
-      for (const k of UNIT_TYPES) src[k] -= units[k];
-      if (state.terr[o.to].owner === nid) friendly.push({ to: o.to, units });
-      else ((attacks[o.to] ||= {})[nid] ||= []).push({ from: o.from, units });
+      const moving = { inf: o.inf, arm: o.arm, art: o.art };
+      for (const k of UNIT_TYPES) src[k] -= moving[k];
+      src.dug = 0;
+      disturbed.add(o.from);
+      if (state.terr[o.to].owner === nid) friendly.push({ to: o.to, units: moving });
+      else ((attacks[o.to] ||= {})[nid] ||= []).push({ from: o.from, units: moving });
     }
   }
   for (const m of friendly) for (const k of UNIT_TYPES) state.terr[m.to][k] += m.units[k];
@@ -322,13 +457,16 @@ export function resolveTick(state, ordersByNation) {
   // 3. Battles. Pure numbers: the stronger side wins, a tie goes to the defender.
   const homecoming = []; // repelled attackers going back where they came from
   const retreats = []; // beaten defenders looking for friendly ground
+  const startOwner = Object.fromEntries(TERR_IDS.map((tid) => [tid, state.terr[tid].owner]));
+  const because = (notes, side) => {
+    const list = notes.filter((n) => n.side === side).map((n) => n.text);
+    return list.length ? ` [${list.join('; ')}]` : '';
+  };
   for (const tid of Object.keys(attacks).sort()) {
     const sides = Object.entries(attacks[tid]).map(([nid, groups]) => {
-      const usesAir = air[nid].has(tid);
-      const strength = groups.reduce((s, g) => s + attackStrength(state, nid, g.units, g.from, tid, { supplied: suppliedAtStart[nid], air: usesAir }), 0);
-      const art = groups.reduce((s, g) => s + g.units.art, 0);
-      return { nid, groups, strength, art, usesAir };
-    }).sort((a, b) => b.strength - a.strength || (a.nid < b.nid ? -1 : 1));
+      const first = assessAttack(state, nid, groups, tid, { air: air[nid].has(tid), supplied: suppliedAtStart[nid], defSupplied: suppliedAtStart[state.terr[tid].owner] });
+      return { nid, groups, strength: first.A };
+    }).sort((x, y) => y.strength - x.strength || (x.nid < y.nid ? -1 : 1));
 
     for (const side of sides) {
       const t = state.terr[tid];
@@ -337,21 +475,23 @@ export function resolveTick(state, ordersByNation) {
         for (const g of side.groups) homecoming.push({ nid: side.nid, from: g.from, target: tid, units: g.units });
         continue;
       }
-      const A = side.strength;
-      const D = defenceStrength(state, tid, {
-        attackerArt: side.art, air: air[holder].has(tid),
-        supplied: suppliedAtStart[holder],
+      const fight = assessAttack(state, side.nid, side.groups, tid, {
+        air: air[side.nid].has(tid), defAir: air[holder].has(tid),
+        supplied: suppliedAtStart[side.nid], defSupplied: suppliedAtStart[holder],
       });
+      const { A, D } = fight;
       const defenders = { inf: t.inf, arm: t.arm, art: t.art };
-      const sent = side.groups.reduce((u, g) => ({ inf: u.inf + g.units.inf, arm: u.arm + g.units.arm, art: u.art + g.units.art }), { inf: 0, arm: 0, art: 0 });
-      const airNote = side.usesAir ? ' with air support' : '';
+      const sent = fight.sent;
+      const odds = `${A.toFixed(0)} against ${D.toFixed(0)}`;
+      disturbed.add(tid);
 
       if (A > D) {
         const frac = D > 0 ? CONFIG.winnerLossFactor * (D / A) : 0;
         let lost = 0;
         for (const g of side.groups) lost += takeLosses(g.units, frac, false);
+        const overrun = D === 0 || A / D >= CONFIG.overrun;
         let defLost;
-        if (D === 0 || A / D >= CONFIG.overrun) {
+        if (overrun) {
           defLost = unitCount(defenders);
         } else {
           defLost = takeLosses(defenders, CONFIG.loserLoss, true);
@@ -362,8 +502,10 @@ export function resolveTick(state, ordersByNation) {
         for (const g of side.groups) for (const k of UNIT_TYPES) t[k] += g.units[k];
         t.fort = Math.max(0, t.fort - 1);
         t.aa = 0;
-        report(side.nid, `Victory at ${name(tid)}: your ${describe(sent)}${airNote} beat ${nat(holder)} (${A.toFixed(0)} against ${D.toFixed(0)}). You lost ${units(lost)}, they lost ${defLost}.`);
-        report(holder, `${name(tid)} has fallen to ${nat(side.nid)} (${A.toFixed(0)} against your ${D.toFixed(0)}). You lost ${units(defLost)}${unitCount(defenders) > 0 && defLost < unitCount(defenders) + defLost && !(D === 0 || A / D >= CONFIG.overrun) ? '; the rest are retreating' : ''}.`);
+        t.dug = 0;
+        const grade = overrun && D > 0 ? 'Overrun' : A >= D * 1.5 ? 'Decisive victory' : 'Victory';
+        report(side.nid, `${grade} at ${name(tid)}: your ${describe(sent)} beat ${nat(holder)}, ${odds}${because(fight.notes, 'atk')}. You lost ${units(lost)}, they lost ${defLost}${overrun && D > 0 ? ' and none escaped' : ''}.`);
+        report(holder, `${name(tid)} has fallen to ${nat(side.nid)}, ${A.toFixed(0)} against your ${D.toFixed(0)}${because(fight.notes, 'atk')}. You lost ${units(defLost)}${!overrun && unitCount(defenders) > 0 ? '; the rest are retreating' : ''}.`);
         if (Object.values(NATIONS).some((n) => n.capital === tid)) {
           events.push(`${name(tid)} has fallen to ${nat(side.nid)}.`);
         }
@@ -377,8 +519,8 @@ export function resolveTick(state, ordersByNation) {
           lost += takeLosses(g.units, CONFIG.loserLoss, true);
           if (unitCount(g.units) > 0) homecoming.push({ nid: side.nid, from: g.from, target: tid, units: g.units });
         }
-        report(side.nid, `Repelled at ${name(tid)}: your ${describe(sent)}${airNote} failed against ${nat(holder)} (${A.toFixed(0)} against ${D.toFixed(0)}). You lost ${units(lost)}${routed ? ', the whole force' : ''}.`);
-        report(holder, `Held ${name(tid)} against ${nat(side.nid)} (${D.toFixed(0)} against ${A.toFixed(0)}). You lost ${units(defLost)}, they lost ${lost}.`);
+        report(side.nid, `Repelled at ${name(tid)}: your ${describe(sent)} failed against ${nat(holder)}, ${odds}${because(fight.notes, 'def')}. You lost ${units(lost)}${routed ? ', the whole force' : ''}.`);
+        report(holder, `Held ${name(tid)} against ${nat(side.nid)}, ${D.toFixed(0)} against ${A.toFixed(0)}. You lost ${units(defLost)}, they lost ${lost}.`);
       }
     }
   }
@@ -407,6 +549,21 @@ export function resolveTick(state, ordersByNation) {
   for (const nid of Object.keys(NATIONS)) {
     for (const o of clean[nid]) {
       if (o.type === 'move' || o.type === 'air') continue;
+      if (o.type === 'base' || o.type === 'upgrade') {
+        const n = state.nations[nid];
+        const cost = o.type === 'base' ? CONFIG.base.buildings[o.build].cost : o.cost;
+        if (state.terr[NATIONS[nid].capital].owner !== nid) {
+          n.treasury += cost;
+          report(nid, `Your capital fell before work at the base finished. ${cost} Industry refunded.`);
+        } else if (o.type === 'base') {
+          n.base[o.build] = (n.base[o.build] || 0) + 1;
+          report(nid, `Base: ${CONFIG.base.buildings[o.build].name.toLowerCase()} built.`);
+        } else {
+          n.tier[o.unit] = (n.tier[o.unit] || 1) + 1;
+          report(nid, `Upgrade complete: your ${CONFIG.units[o.unit].name.toLowerCase()} are now ${CONFIG.tierNames[o.unit][n.tier[o.unit] - 1].toLowerCase()}.`);
+        }
+        continue;
+      }
       const t = state.terr[o.terr];
       if (t.owner !== nid) {
         const refund = o.type === 'build' ? unitCost(nid, o.unit) * o.n : (o.type === 'fort' ? CONFIG.fortCost : CONFIG.aaCost);
@@ -418,6 +575,14 @@ export function resolveTick(state, ordersByNation) {
     }
   }
 
+  // 5b. Garrisons that stayed put and were left alone dig in.
+  for (const tid of TERR_IDS) {
+    const t = state.terr[tid];
+    if (t.owner !== startOwner[tid]) t.dug = 0;
+    else if (!disturbed.has(tid) && unitCount(t) > 0) t.dug = Math.min(CONFIG.dugMax, (t.dug || 0) + 1);
+    else if (unitCount(t) === 0) t.dug = 0;
+  }
+
   // 6. Capitals, exile, income.
   state.tick += 1;
   for (const nid of Object.keys(NATIONS)) {
@@ -425,6 +590,8 @@ export function resolveTick(state, ordersByNation) {
     const holds = state.terr[NATIONS[nid].capital].owner === nid;
     if (!holds && !n.exile) {
       n.exile = true;
+      if (baseSlotsUsed(n.base)) report(nid, 'Your base was destroyed with your capital. Its buildings are gone and your upgrades are dark until you rebuild reactors.');
+      n.base = { pad: 0, reactor: 0, turret: 0 };
       if (NATIONS[nid].major) events.push(`The government of ${nat(nid)} has fled into exile.`);
     } else if (holds && n.exile) {
       n.exile = false;

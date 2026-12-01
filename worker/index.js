@@ -13,7 +13,7 @@
 //   DEV_AUTH    text     optional, "1" lets browsers sign in as guests. Never on a real server.
 
 import { DurableObject } from 'cloudflare:workers';
-import { newGame, addPlayer, removePlayer, sanitizeOrders } from '../webapp/shared/engine.js';
+import { newGame, addPlayer, removePlayer, sanitizeOrders, upgradeState } from '../webapp/shared/engine.js';
 import { beginTick, stepTick, finishTick } from '../webapp/shared/ai.js';
 import { viewFor } from '../webapp/shared/view.js';
 import { NATIONS, MAJORS } from '../webapp/shared/map.js';
@@ -60,7 +60,7 @@ function clockText(g, now = Date.now()) {
 
 export class War extends DurableObject {
   async load() {
-    if (this.game === undefined) this.game = (await this.ctx.storage.get('game')) || null;
+    if (this.game === undefined) this.game = upgradeState((await this.ctx.storage.get('game')) || null);
     return this.game;
   }
 

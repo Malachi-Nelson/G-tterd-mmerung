@@ -94,8 +94,11 @@ disk on sleep loses the war.
 | Start | Every nation is at war with every other, except a great power and its minor allies. |
 | A tick | Everyone's orders are hidden, then resolve at once every 8 hours. |
 | Orders | Move or attack, raise units, fortify, build anti-air, one air strike (UK: two). |
-| Units | Infantry (cost 3, attack 2, defence 3), armor (7, 6, 4), artillery (5, 3, 1). |
-| Combat | Pure numbers, no dice. The stronger side wins; a tie goes to the defender. |
+| Units | Infantry (cost 3, attack 2, defence 3), armor (7, 6, 4), artillery (5, 3, 4). |
+| Counters | Armor crushes infantry, infantry storm the guns, guns kill armor: a unit type fights up to 60% harder against the share of the enemy force it counters. |
+| Combat | Pure numbers, no dice. The stronger side wins; a tie goes to the defender. The order screen shows the odds and every modifier before you commit. |
+| Flanking | Attack one territory from two sides for +15%, from three or more for +30%. |
+| Digging in | Troops that stay put gain +10% defence a tick, up to +30%. Moving anyone out gives it up. |
 | Losses | The loser loses half and retreats to friendly ground. Beaten 3:1, it is destroyed. The winner loses in proportion. |
 | Terrain | Cities and forests favour defending infantry, mountains favour every defender, open ground favours armor. |
 | Forts | +20% defence a level, up to 3. Each attacking artillery piece cancels a level. |
@@ -103,8 +106,10 @@ disk on sleep loses the war.
 | Sea | Sea lanes can be crossed, but an attack across one fights at half strength (Italy: 85%). |
 | Supply | Land cut off from your capital fights at half strength and pays nothing. |
 | Industry | One resource. Your homeland pays in full, conquered land pays half. Units are raised in supplied territories with Industry 3 or more. |
+| The base | Your capital has six building slots. Supply pads add 3 Industry a tick, reactors raise your War Level (up to 2), turrets add 15% to the capital's defence. If the capital falls the base is destroyed. |
+| Upgrades | Each unit type has three tiers; a tier adds 25% strength to every unit of that type. Tier 2 needs War Level 1, tier 3 needs War Level 2. Without reactors the tiers go dark. |
 | Capitals | A nation defending its own capital fights 50% harder. Lose it and your government is in exile: no Industry until you take it back. |
-| The map | Territories have their real shape, and a land border in the picture is a land border in the rules. Dashed lines are sea lanes; the dotted line is Britain's convoy route to Egypt. Each territory carries a unit counter: a helmet, tank or field gun for its main arm, total strength, then infantry·armor·artillery. Squares above a counter are fort levels. |
+| The map | Territories have their real shape, and a land border in the picture is a land border in the rules. Dashed lines are sea lanes; the dotted line is Britain's convoy route to Egypt. Each force shows its fighting strength (not a head count) and a badge per unit type: round for infantry, six-sided for armor, diamond for artillery, with chevrons for upgrade tiers. Squares above a force are fort levels, triangles are dug-in levels. Bigger, gold-edged markers are armies. |
 | Fog of war | You see your own and your allies' land and everything next to it. Who holds each capital is public. |
 | Missed ticks | Your staff (the AI) plays for you in the doctrine you set: aggressive, opportunist or defensive, with a never-attack list. |
 | Winning | Every AI great power must lose its capital. Then the war ends when every player still holding their own capital votes for peace on the same tick, or only one is left. No more than half the starting players can share the win. Exiles cannot win. |
@@ -124,7 +129,7 @@ Not built yet, from the design doc:
 - **Exile play**: partisan actions, uprisings, the exile debuff when holding a foreign capital.
   For now an exile keeps whatever armies it has left, at half strength, and can retake its capital.
 - **Navy**: fleets, sea-zone control, blockades. For now sea lanes and convoys are fixed lines.
-- **Research**: War Level and unit tiers.
+- **Leader powers** and more base buildings.
 - **Commandos**.
 - **Replay viewer**: the map history of every tick is already saved with each war.
 
@@ -134,7 +139,7 @@ not every minor nation. Hunting down Portugal to end a war is not fun.
 ## What has been checked
 
 ```
-npm test       # 19 tests: rules, AI, fog of war, Telegram sign-in, the tick clock, saving, bot commands
+npm test       # 23 tests: rules, counters, flanking, the base, AI, fog of war, Telegram sign-in, the tick clock, saving, bot commands
 npm run sim    # 100 wars with every nation run by the AI, to see the effect of a rules change
 ```
 
@@ -145,10 +150,10 @@ The Cloudflare version was run in Cloudflare's local runtime: sign-in refusals, 
 orders, fog of war, three ticks fired by the real alarm clock, settings, resigning, and the bot's
 command handling. It has not yet been deployed to a real Cloudflare account.
 
-Balance was tuned with AI-against-AI wars only. In 200 of those, every great power usually keeps
-its capital through the first week. By week four Germany, France and the UK have each lost theirs
-in roughly three or four wars in ten, and the USSR is the strongest power at the end of about
-half. France almost never ends up strongest. Real players and real diplomacy will shift that.
+Balance was tuned with AI-against-AI wars only, and it is uneven. In 200 of those, every great
+power usually keeps its capital through the first week, but the USSR is the strongest power at
+the end of about two wars in three, Germany about one in four, and France almost never. Real
+players and real diplomacy will shift that.
 
 Not yet checked, because it needs your accounts and devices: running inside Telegram with a real
 bot token, and feel on a real phone.

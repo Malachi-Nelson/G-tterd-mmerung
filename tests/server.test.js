@@ -71,7 +71,7 @@ test('online war: join, secret orders, fog, tick on the clock, save and reload',
     assert.equal(app.games[code].tick, 1);
     assert.equal(app.games[code].terr.KRA.owner, 'GER');
     const sam = (await post('state', { guest: 'sam', game: code })).json.view;
-    assert.ok(sam.you.report[0].startsWith('Victory at Krakow'));
+    assert.match(sam.you.report[0], /^(Victory|Decisive victory|Overrun) at Krakow/);
     assert.equal(sam.you.orders, null);
     const james2 = (await post('state', { guest: 'james', game: code })).json.view;
     assert.ok(james2.you.report[0].includes('doctrine'), 'the AI played for James');

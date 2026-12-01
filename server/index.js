@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { newGame, addPlayer, removePlayer, sanitizeOrders } from '../webapp/shared/engine.js';
+import { newGame, addPlayer, removePlayer, sanitizeOrders, upgradeState } from '../webapp/shared/engine.js';
 import { advance } from '../webapp/shared/ai.js';
 import { viewFor } from '../webapp/shared/view.js';
 import { NATIONS, MAJORS } from '../webapp/shared/map.js';
@@ -40,6 +40,7 @@ export function createServer({
   const bot = makeBot(token);
   const store = makeStore(dataDir);
   const games = store.games;
+  for (const g of Object.values(games)) upgradeState(g);
   let botName = null;
   const tickMs = tickHours * 3600 * 1000;
 

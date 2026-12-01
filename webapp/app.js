@@ -6,8 +6,8 @@ import { CONFIG, UNIT_TYPES } from './shared/config.js';
 import { NATIONS, MAJORS, TERRITORIES, TERR_IDS, EDGES, NEIGHBOURS, canMove, edgeKind } from './shared/map.js';
 import { GEO, NEUTRAL_LAND, BOARD } from './shared/geo.js';
 import {
-  newGame, addPlayer, removePlayer, sanitizeOrders, ordersCost, unitCost, airStrikesOf, allied,
-  attackStrength, defenceStrength, unitCount,
+  newGame, addPlayer, removePlayer, sanitizeOrders, ordersCost, unitCost, airStrikesOf, allied, upgradeState,
+  unitCount, assessAttack, garrisonPower, strikePower, baseSlotsUsed,
 } from './shared/engine.js';
 import { advance } from './shared/ai.js';
 import { viewFor } from './shared/view.js';
@@ -53,6 +53,7 @@ function practiceBackend(fresh) {
     try { g = JSON.parse(localStorage.getItem(PRACTICE_KEY) || 'null'); } catch { g = null; }
   }
   if (!g || g.v !== 1) g = newGame({ id: 'PRACTICE', seed: Math.floor(Math.random() * 2 ** 31) });
+  upgradeState(g);
   const save = () => { try { localStorage.setItem(PRACTICE_KEY, JSON.stringify(g)); } catch { /* storage unavailable: the war lasts until the page closes */ } };
   const me = 'me';
   const out = () => { save(); return viewFor(g, me); };
@@ -164,7 +165,13 @@ setInterval(() => { if (S.screen === 'game') renderTop(); }, 30000);
 
 const you = () => S.view.you;
 const terr = (tid) => S.view.terr[tid];
-const pseudo = () => ({ terr: S.view.terr, tick: S.view.tick });
+// A stand-in game state built from what this player can see, so the shared rules can price a
+// battle on the phone. Great powers' equipment tiers and turrets are public.
+function pseudo() {
+  const nations = {};
+  for (const [nid, n] of Object.entries(S.view.nations)) nations[nid] = { tier: n.tier, base: { reactor: 2, turret: n.turret, pad: 0 } };
+  return { terr: S.view.terr, tick: S.view.tick, nations };
+}
 const mySupplied = () => new Set(TERR_IDS.filter((t) => terr(t).owner === you().nation && terr(t).supplied));
 
 function free(tid) {
@@ -193,16 +200,18 @@ function describeOrder(o) {
   const n = (t) => TERRITORIES[t].name;
   if (o.type === 'move') {
     const parts = [];
-    if (o.inf) parts.push(`${o.inf} inf`);
+    if (o.inf) parts.push(`${o.inf} infantry`);
     if (o.arm) parts.push(`${o.arm} armor`);
-    if (o.art) parts.push(`${o.art} art`);
+    if (o.art) parts.push(`${o.art} artillery`);
     const attack = terr(o.to).owner !== you().nation;
-    return `${attack ? 'Attack' : 'Move to'} ${n(o.to)} from ${n(o.from)}: ${parts.join(', ')}`;
+    return { icon: attack ? '⚔' : '➜', kind: attack ? 'attack' : 'move', text: `${attack ? 'Attack' : 'Move to'} ${n(o.to)} from ${n(o.from)}`, sub: parts.join(', ') };
   }
-  if (o.type === 'build') return `Raise ${o.n} ${CONFIG.units[o.unit].name.toLowerCase()} in ${n(o.terr)} (${unitCost(you().nation, o.unit) * o.n})`;
-  if (o.type === 'fort') return `Fortify ${n(o.terr)} (${CONFIG.fortCost})`;
-  if (o.type === 'aa') return `Anti-air in ${n(o.terr)} (${CONFIG.aaCost})`;
-  return `Air strike over ${n(o.terr)}`;
+  if (o.type === 'build') return { icon: '＋', kind: 'build', text: `Raise ${o.n} ${CONFIG.units[o.unit].name.toLowerCase()} in ${n(o.terr)}`, sub: `${unitCost(you().nation, o.unit) * o.n} Industry` };
+  if (o.type === 'fort') return { icon: '▣', kind: 'build', text: `Fortify ${n(o.terr)}`, sub: `${CONFIG.fortCost} Industry` };
+  if (o.type === 'aa') return { icon: '✦', kind: 'build', text: `Anti-air in ${n(o.terr)}`, sub: `${CONFIG.aaCost} Industry` };
+  if (o.type === 'base') return { icon: '⌂', kind: 'build', text: `Base: build a ${CONFIG.base.buildings[o.build].name.toLowerCase()}`, sub: `${CONFIG.base.buildings[o.build].cost} Industry` };
+  if (o.type === 'upgrade') return { icon: '▲', kind: 'build', text: `Upgrade ${CONFIG.units[o.unit].name.toLowerCase()} to ${CONFIG.tierNames[o.unit][you().tier[o.unit]].toLowerCase()}`, sub: `${o.cost} Industry` };
+  return { icon: '✈', kind: 'air', text: `Air strike over ${n(o.terr)}`, sub: '' };
 }
 
 // ---------- rendering ----------
@@ -215,7 +224,8 @@ function render() {
   if (S.screen === 'lobby') { main.innerHTML = lobbyHtml(); return; }
   if (!S.view.you) { main.innerHTML = pickHtml(); return; }
   if (S.tab === 'map') { renderMap(); return; }
-  main.innerHTML = `<div class="scroll">${S.tab === 'orders' ? ordersHtml() : S.tab === 'report' ? reportHtml() : staffHtml()}</div>`;
+  const page = { base: baseHtml, orders: ordersHtml, report: reportHtml, staff: staffHtml }[S.tab] || staffHtml;
+  main.innerHTML = `<div class="scroll">${page()}</div>`;
 }
 
 function renderTop() {
@@ -226,15 +236,18 @@ function renderTop() {
   }
   const y = you();
   const n = NATIONS[y.nation];
+  const status = S.view.over ? '<span class="chip">War over</span>'
+    : S.autopilot ? '<span class="chip warnchip">No orders yet</span>' : '<span class="chip okchip">Orders in</span>';
   top.innerHTML = `<div class="flag" style="background:${n.color}"></div>
     <div class="who"><b>${esc(n.name)}${y.exile ? ' (in exile)' : ''}</b><span class="dim small">${esc(clock())}${S.practice ? ' · practice' : ''}</span></div>
-    <div class="stat"><b>${moneyLeft()}</b> Industry<br><span class="dim small">+${y.income} a tick</span></div>`;
+    ${status}
+    <div class="stat"><b>${moneyLeft()}</b><span class="dim small"> Industry</span><br><span class="dim small">+${y.income} a tick</span></div>`;
 }
 
 function renderTabs() {
   const tabs = $('tabs');
   if (S.screen !== 'game' || !S.view?.you) { tabs.innerHTML = ''; return; }
-  const items = [['map', 'Map'], ['orders', `Orders${S.orders.length ? ` (${S.orders.length})` : ''}`], ['report', 'Report'], ['staff', 'Staff']];
+  const items = [['map', 'Map'], ['base', 'Base'], ['orders', `Orders${S.orders.length ? ` ${S.orders.length}` : ''}`], ['report', 'Intel'], ['staff', 'HQ']];
   tabs.innerHTML = items.map(([id, label]) => `<button data-tab="${id}" class="${S.tab === id ? 'on' : ''}">${label}</button>`).join('');
 }
 
@@ -272,34 +285,56 @@ function pickHtml() {
 // --- map ---
 // A staff map: real coastlines, territories tinted by who holds them, and a unit counter on each.
 
-const CW = 46, CH = 28; // unit counter size on the board
+const CH = 34; // height of a force marker on the board, for placing the name under it
 
 // Unit silhouettes, drawn in a 20 x 13 box.
 const ARM_ICON = {
   // steel helmet, side on
-  helmet: 'M2.5,9.5 C2.5,3.8 6,1.2 10,1.2 C14.2,1.2 17,4 17.2,8 L19.2,10.6 L19,11.8 L1.2,11.8 L1,10.6 Z',
+  inf: 'M2.5,9.5 C2.5,3.8 6,1.2 10,1.2 C14.2,1.2 17,4 17.2,8 L19.2,10.6 L19,11.8 L1.2,11.8 L1,10.6 Z',
   // tank: gun, turret, hull, track
-  tank: 'M11.5,2.6 H19.5 V4 H11.5 Z M6,1.6 H12.2 L13,5 H5.2 Z M2.2,5.4 H16.2 L18.6,8 H0.8 Z M2.6,8.4 H16.8 A2,2 0 0 1 16.8,12.4 H2.6 A2,2 0 0 1 2.6,8.4 Z',
+  arm: 'M11.5,2.6 H19.5 V4 H11.5 Z M6,1.6 H12.2 L13,5 H5.2 Z M2.2,5.4 H16.2 L18.6,8 H0.8 Z M2.6,8.4 H16.8 A2,2 0 0 1 16.8,12.4 H2.6 A2,2 0 0 1 2.6,8.4 Z',
   // field gun: barrel, shield, wheel, trail
-  gun: 'M7,5.2 L19.4,1.4 L19.9,3 L7.6,6.9 Z M6.4,3 L8.4,2.6 L9.4,8.6 L7.4,9 Z M7.6,6 A3.4,3.4 0 1 1 7.5,6 Z M4.6,9.6 L0.6,12.4 L0.2,11.4 L4,8.6 Z',
+  art: 'M7,5.2 L19.4,1.4 L19.9,3 L7.6,6.9 Z M6.4,3 L8.4,2.6 L9.4,8.6 L7.4,9 Z M7.6,6 A3.4,3.4 0 1 1 7.5,6 Z M4.6,9.6 L0.6,12.4 L0.2,11.4 L4,8.6 Z',
 };
+// Each unit type has its own badge shape and colour, so a force reads at a glance.
+const BADGE = { inf: '#d8cf9f', arm: '#9db4cc', art: '#e0996a' };
+const badgeShape = (type, r) => (type === 'inf' ? `<circle r="${r}"/>`
+  : type === 'arm' ? `<path d="M${-r},0L${-r / 2},${-r * 0.9}H${r / 2}L${r},0L${r / 2},${r * 0.9}H${-r / 2}Z"/>`
+    : `<path d="M0,${-r * 1.1}L${r * 1.1},0L0,${r * 1.1}L${-r * 1.1},0Z"/>`);
+
+// How big a force is, by what it is worth in a fight rather than by head count.
+const FORMATIONS = [[0, 'Detachment', 0.8], [14, 'Division', 0.86], [32, 'Corps', 0.93], [70, 'Army', 1.02], [140, 'Army Group', 1.12]];
+function formation(power) {
+  let f = FORMATIONS[0];
+  for (const row of FORMATIONS) if (power >= row[0]) f = row;
+  return { name: f[1], scale: f[2], rank: FORMATIONS.indexOf(f) };
+}
+const tierOf = (owner, type) => S.view.nations[owner]?.tier?.[type] || 1;
+
+// One unit-type badge: shape, silhouette, count, and chevrons for its upgrade tier.
+function badgeSvg(type, count, tier, r = 9) {
+  let chev = '';
+  for (let i = 1; i < tier; i++) chev += `<path class="chev" d="M${-4},${-r - 2 - i * 3}l4,-3l4,3"/>`;
+  return `<g class="badge b-${type}" fill="${BADGE[type]}">${badgeShape(type, r)}
+    <path class="glyph" transform="translate(-6.8,-4.7) scale(0.68)" d="${ARM_ICON[type]}"/>${chev}
+    <text class="count" x="${r - 1}" y="${r + 1}">${count}</text></g>`;
+}
 
 function counterSvg(T, t) {
   const total = unitCount(t);
-  const x = T.x - CW / 2, y = T.y - CH / 2;
-  let out = '';
-  for (let i = 0; i < t.fort; i++) out += `<rect class="fortpip" x="${x + 2 + i * 8}" y="${y - 7}" width="6" height="5"/>`;
-  if (total === 0) {
-    return `${out}<rect class="counter empty" x="${T.x - 9}" y="${T.y - 6}" width="18" height="12"/>`;
-  }
-  // A silhouette of the main arm: helmet for infantry, tank when armor is at least half the
-  // force, field gun when artillery is.
-  const kind = t.art * 2 >= total ? 'gun' : t.arm * 2 >= total ? 'tank' : 'helmet';
-  out += `<rect class="counter" x="${x}" y="${y}" width="${CW}" height="${CH}" rx="3" fill="${NATIONS[t.owner].color}"/>
-    <path class="arm" transform="translate(${x + 3.5},${y + 3.5})" d="${ARM_ICON[kind]}"/>
-    <text class="strength" x="${x + CW - 4}" y="${y + 15}">${total}</text>
-    <text class="mix" x="${T.x}" y="${y + CH - 3}">${t.inf}·${t.arm}·${t.art}</text>`;
-  return out;
+  if (total === 0) return `<rect class="counter empty" x="${T.x - 9}" y="${T.y - 6}" width="18" height="12"/>`;
+  const power = Math.round(garrisonPower(pseudo(), T.id, { supplied: new Set(t.owner === you().nation && !t.supplied ? [] : [T.id]) }));
+  const f = formation(power);
+  const types = UNIT_TYPES.filter((k) => t[k] > 0);
+  const gap = 20, w = Math.max(34, types.length * gap + 4);
+  let badges = '';
+  types.forEach((k, i) => { badges += `<g transform="translate(${(i - (types.length - 1) / 2) * gap},6)">${badgeSvg(k, t[k], tierOf(t.owner, k))}</g>`; });
+  let pips = '';
+  for (let i = 0; i < t.fort; i++) pips += `<rect class="fortpip" x="${-w / 2 + 3 + i * 7}" y="-23" width="5" height="5"/>`;
+  for (let i = 0; i < (t.dug || 0); i++) pips += `<path class="dugpip" d="M${w / 2 - 9 - i * 7},-18l3,-5l3,5z"/>`;
+  return `<g class="force rank${f.rank}" transform="translate(${T.x},${T.y}) scale(${f.scale})">${pips}
+    <rect class="plate" x="${-w / 2}" y="-17" width="${w}" height="35" rx="4" fill="${NATIONS[t.owner].color}"/>
+    <text class="power" x="0" y="-6">${power}</text>${badges}</g>`;
 }
 
 function mapSvg() {
@@ -328,7 +363,7 @@ function mapSvg() {
     if (o.type !== 'move') continue;
     const A = TERRITORIES[o.from], B = TERRITORIES[o.to];
     const dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1;
-    const x1 = A.x + (dx / len) * 20, y1 = A.y + (dy / len) * 20, x2 = B.x - (dx / len) * 30, y2 = B.y - (dy / len) * 30;
+    const x1 = A.x + (dx / len) * 26, y1 = A.y + (dy / len) * 26, x2 = B.x - (dx / len) * 36, y2 = B.y - (dy / len) * 36;
     const cls = terr(o.to).owner === nid ? 'move' : 'attack';
     arrows += `<line class="arrow ${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#head-${cls})"/>`;
   }
@@ -336,9 +371,9 @@ function mapSvg() {
     const T = TERRITORIES[tid];
     const t = terr(tid);
     const isCap = MAJORS.some((m) => NATIONS[m].capital === tid);
-    const air = S.orders.some((o) => o.type === 'air' && o.terr === tid) ? `<circle class="airmark" cx="${T.x}" cy="${T.y}" r="34"/>` : '';
+    const air = S.orders.some((o) => o.type === 'air' && o.terr === tid) ? `<circle class="airmark" cx="${T.x}" cy="${T.y}" r="40"/>` : '';
     units += `<g class="unit" data-id="${tid}">${air}${t.vis ? counterSvg(T, t) : ''}
-      <text class="name${isCap ? ' cap' : ''}" x="${T.x}" y="${T.y + (t.vis ? CH / 2 + 12 : 4)}">${isCap ? '★ ' : ''}${esc(T.name.toUpperCase())}</text></g>`;
+      <text class="name${isCap ? ' cap' : ''}" x="${T.x}" y="${T.y + (t.vis && unitCount(t) ? CH / 2 + 15 : t.vis ? 20 : 4)}">${isCap ? '★ ' : ''}${esc(T.name.toUpperCase())}</text></g>`;
   }
   let grid = '';
   for (let x = 0; x <= BOARD.w; x += 100) grid += `M${x},-200V${BOARD.h + 200}`;
@@ -370,9 +405,41 @@ function renderMap() {
   bindMap();
 }
 
-function stepper(label, key, value, max, note = '') {
-  return `<div class="stepper"><div>${label}${note ? `<br><span class="dim small">${note}</span>` : ''}</div>
-    <div class="ctl"><button data-step="${key}" data-d="-1" ${value <= 0 ? 'disabled' : ''}>−</button><span>${value}</span><button data-step="${key}" data-d="1" ${value >= max ? 'disabled' : ''}>+</button><button data-step="${key}" data-d="max" ${value >= max ? 'disabled' : ''}>All</button></div></div>`;
+function stepper(type, label, value, max, note = '') {
+  return `<div class="stepper"><div class="row" style="gap:10px"><svg class="mini" viewBox="-13 -13 26 26">${badgeSvg(type, '', 1)}</svg><div>${label}${note ? `<br><span class="dim small">${note}</span>` : ''}</div></div>
+    <div class="ctl"><button data-step="${type}" data-d="-1" ${value <= 0 ? 'disabled' : ''}>−</button><span>${value}<span class="dim small">/${max}</span></span><button data-step="${type}" data-d="1" ${value >= max ? 'disabled' : ''}>+</button></div></div>`;
+}
+
+// Everything already ordered against `to`, plus the draft, as one battle.
+function previewAttack(d) {
+  const nid = you().nation;
+  const groups = S.orders.filter((o) => o.type === 'move' && o.to === d.to).map((o) => ({ from: o.from, units: { inf: o.inf, arm: o.arm, art: o.art } }));
+  if (unitCount(d)) groups.push({ from: d.from, units: { inf: d.inf, arm: d.arm, art: d.art } });
+  if (!groups.length) return { summary: '', details: '' };
+  const air = S.orders.some((o) => o.type === 'air' && o.terr === d.to);
+  const f = assessAttack(pseudo(), nid, groups, d.to, { air, supplied: mySupplied(), defSupplied: new Set([d.to]) });
+  const share = f.A + f.D > 0 ? Math.round((f.A / (f.A + f.D)) * 100) : 100;
+  const overrun = f.D > 0 && f.A / f.D >= CONFIG.overrun;
+  const verdict = f.A > f.D ? (overrun || f.D === 0 ? 'Overrun: none of them escape' : f.A >= f.D * 1.5 ? 'Decisive victory expected' : 'Victory expected, narrowly') : (f.D >= f.A * CONFIG.overrun ? 'Suicide: your force would be wiped out' : 'Not enough: a tie goes to the defender');
+  const list = (side) => f.notes.filter((n) => n.side === side).map((n) => `<li>${esc(n.text)}</li>`).join('');
+  return {
+    summary: `<div class="odds"><div class="oddsbar"><div class="atk" style="width:${share}%"></div></div>
+      <div class="row spread"><b>You ${f.A.toFixed(0)}</b><b>${f.D.toFixed(0)} Them</b></div>
+      <p class="${f.A > f.D ? 'good' : 'warn'} verdict">${verdict}</p></div>`,
+    details: `<div class="why"><ul class="plus">${list('atk')}</ul><ul class="minus">${list('def')}</ul></div>
+      <p class="dim small">As things stand now. Their orders are hidden until the tick.</p>`,
+  };
+}
+
+function forceLine(tid, t) {
+  const owner = t.owner;
+  const chips = UNIT_TYPES.filter((k) => t[k] > 0).map((k) => `<span class="uchip"><svg class="mini" viewBox="-13 -16 26 30">${badgeSvg(k, '', tierOf(owner, k))}</svg>${t[k]} ${CONFIG.tierNames[k][tierOf(owner, k) - 1].toLowerCase()}</span>`).join('');
+  if (!chips) return '<p class="dim small">No troops here.</p>';
+  const P = pseudo();
+  const def = garrisonPower(P, tid, { supplied: new Set(owner === you().nation && !t.supplied ? [] : [tid]) });
+  const atk = strikePower(P, owner, t);
+  return `<div class="force-line"><div class="chips">${chips}</div>
+    <div class="row" style="margin-top:8px"><span class="stat-pill">${formation(Math.round(def)).name}</span><span class="stat-pill">⚔ Attack ${atk.toFixed(0)}</span><span class="stat-pill">⛨ Defence ${def.toFixed(0)}</span></div></div>`;
 }
 
 function sheetHtml() {
@@ -380,66 +447,67 @@ function sheetHtml() {
   const nid = you().nation;
   if (v.over) return `<h3>The war is over</h3><p>${esc(v.result || '')}</p>`;
   if (!S.sel) {
-    return `<div class="row spread"><span class="dim small">Tap a territory. Drag to move the map.${S.autopilot && !S.orders.length ? ' No orders yet: your staff will act for you.' : ''}</span>
-      ${S.practice || S.dev ? '<button class="primary" data-act="tick">Resolve tick</button>' : ''}</div>`;
+    const tip = v.tick === 0 && !S.orders.length
+      ? '<ol class="steps"><li>Tap one of your territories.</li><li>Tap a glowing neighbour to move or attack.</li><li>Confirm. Orders stay secret until the tick.</li></ol>'
+      : `<span class="dim small">Tap a territory. Drag to move the map, pinch to zoom.${S.autopilot ? ' With no orders in, your staff plays this tick for you.' : ''}</span>`;
+    return `<div class="row spread">${tip}${S.practice || S.dev ? '<button class="primary" data-act="tick">Resolve tick</button>' : ''}</div>`;
   }
   const tid = S.sel;
   const T = TERRITORIES[tid];
   const t = terr(tid);
   const mine = t.owner === nid;
-  const head = `<div class="title"><h3>${esc(T.name)}</h3><button class="link" data-act="deselect">Close</button></div>`;
+  const head = (title) => `<div class="title"><h3>${title}</h3><button class="link" data-act="deselect">Close</button></div>`;
 
   if (S.draft?.type === 'move') {
     const d = S.draft;
     const f = free(d.from);
     const attack = terr(d.to).owner !== nid;
-    const kind = edgeKind(d.from, d.to);
-    let est = '';
-    if (attack && unitCount(d) > 0) {
-      const air = S.orders.some((o) => o.type === 'air' && o.terr === d.to);
-      const others = S.orders.filter((o) => o.type === 'move' && o.to === d.to).reduce((s, o) => s + attackStrength(pseudo(), nid, o, o.from, d.to, { supplied: mySupplied(), air }), 0);
-      const A = attackStrength(pseudo(), nid, d, d.from, d.to, { supplied: mySupplied(), air }) + others;
-      const art = d.art + S.orders.filter((o) => o.type === 'move' && o.to === d.to).reduce((s, o) => s + o.art, 0);
-      const D = defenceStrength(pseudo(), d.to, { attackerArt: art, supplied: new Set([d.to]) });
-      est = `<p class="${A > D ? 'good' : 'warn'}">Your attack ${A.toFixed(0)} against a defence of about ${D.toFixed(0)}${others ? ' (with your other columns)' : ''}. ${A > D ? (D > 0 && A / D >= CONFIG.overrun ? 'Overrun: they will not escape.' : 'You should take it, if nothing changes before the tick.') : 'Not enough. A tie goes to the defender.'}</p>`;
-    }
-    return `${head}<p>${attack ? 'Attack' : 'Move to'} <b>${esc(TERRITORIES[d.to].name)}</b> from ${esc(TERRITORIES[d.from].name)}${kind === 'sea' ? ' <span class="warn">across the sea</span>' : ''}</p>
-      ${stepper('Infantry', 'inf', d.inf, f.inf)}${stepper('Armor', 'arm', d.arm, f.arm)}${stepper('Artillery', 'art', d.art, f.art, attack ? 'each gun cancels one fort level' : '')}
-      ${est}<div class="row"><button class="primary" data-act="confirm-move" ${unitCount(d) ? '' : 'disabled'}>Confirm</button><button data-act="cancel-draft">Cancel</button></div>`;
+    const sea = edgeKind(d.from, d.to) === 'sea';
+    const pv = attack ? previewAttack(d) : { summary: '', details: '' };
+    return `${head(`${attack ? 'Attack' : 'Move to'} ${esc(TERRITORIES[d.to].name)}`)}
+      <p class="dim small">From ${esc(TERRITORIES[d.from].name)}${sea ? ' <span class="warn">across the sea</span>' : ''}. Choose who goes.</p>
+      <div class="row presets"><button data-preset="all">All</button><button data-preset="half">Half</button><button data-preset="none">None</button></div>
+      ${stepper('inf', 'Infantry', d.inf, f.inf)}${stepper('arm', 'Armor', d.arm, f.arm)}${stepper('art', 'Artillery', d.art, f.art, attack ? 'each gun cancels a fort level' : '')}
+      ${pv.summary}
+      <div class="row"><button class="primary grow" data-act="confirm-move" ${unitCount(d) ? '' : 'disabled'}>${attack ? 'Order the attack' : 'Order the move'}</button><button data-act="cancel-draft">Cancel</button></div>
+      ${pv.details}
+      ${attack ? '' : `<button class="link" data-act="select-target">Select ${esc(TERRITORIES[d.to].name)} instead</button>`}`;
   }
   if (S.draft?.type === 'build') {
     const d = S.draft;
-    const cost = UNIT_TYPES.reduce((s, k) => s + d[k] * unitCost(nid, k), 0);
+    const cost = UNIT_TYPES.reduce((sum, k) => sum + d[k] * unitCost(nid, k), 0);
     const left = moneyLeft() - cost;
-    const row = (k) => stepper(`${CONFIG.units[k].name} <span class="dim small">(${unitCost(nid, k)})</span>`, k, d[k], d[k] + Math.floor(left / unitCost(nid, k)), `attack ${CONFIG.units[k].atk}, defence ${CONFIG.units[k].def}`);
-    return `${head}<p>Raise units in <b>${esc(T.name)}</b>. They arrive at the tick. <span class="dim">${left} Industry left.</span></p>
+    const beats = { inf: 'beats artillery', arm: 'beats infantry', art: 'beats armor' };
+    const row = (k) => stepper(k, `${CONFIG.tierNames[k][you().tier[k] - 1]} <span class="dim small">${unitCost(nid, k)} each</span>`, d[k], d[k] + Math.floor(left / unitCost(nid, k)), beats[k]);
+    return `${head(`Raise units in ${esc(T.name)}`)}<p class="dim small">They arrive at the tick. ${left} Industry left.</p>
       ${row('inf')}${row('arm')}${row('art')}
-      <div class="row"><button class="primary" data-act="confirm-build" ${cost ? '' : 'disabled'}>Confirm (${cost})</button><button data-act="cancel-draft">Cancel</button></div>`;
-  }
-  if (S.picking) {
-    return `${head}<p>Tap a highlighted neighbour to move or attack there.</p><button data-act="cancel-draft">Cancel</button>`;
+      <div class="row"><button class="primary grow" data-act="confirm-build" ${cost ? '' : 'disabled'}>Raise them (${cost})</button><button data-act="cancel-draft">Cancel</button></div>`;
   }
 
   if (!t.vis) {
-    return `${head}<p class="dim">Hidden by fog of war.${t.owner ? ` Capital held by ${esc(NATIONS[t.owner].name)}.` : ''} You only see your own land and its neighbours.</p>`;
+    return `${head(esc(T.name))}<p class="dim">Hidden by fog of war.${t.owner ? ` Capital held by ${esc(NATIONS[t.owner].name)}.` : ''} You only see your own land and its neighbours.</p>`;
   }
-  const f = mine ? free(tid) : null;
-  const info = `<p class="small"><b style="color:${NATIONS[t.owner].color}">■</b> ${esc(NATIONS[t.owner].name)} · ${T.terrain} · Industry ${T.ind}${t.fort ? ` · fort ${t.fort}` : ''}${t.aa ? ` · anti-air ${t.aa}` : ''}<br>
-    ${t.inf} infantry, ${t.arm} armor, ${t.art} artillery${mine && unitCount(f) !== unitCount(t) ? ` <span class="dim">(${unitCount(f)} without orders)</span>` : ''}
-    ${mine && !t.supplied ? '<br><span class="warn">Cut off from your capital: half strength, no Industry.</span>' : ''}</p>`;
+  const tags = [`<b style="color:${NATIONS[t.owner].color}">■</b> ${esc(NATIONS[t.owner].name)}`, T.terrain, `Industry ${T.ind}`];
+  if (t.fort) tags.push(`fort ${t.fort}`);
+  if (t.dug) tags.push(`dug in +${t.dug * CONFIG.dugPerTick * 100}%`);
+  if (t.aa) tags.push(`anti-air ${t.aa}`);
+  const info = `<p class="small dim">${tags.join(' · ')}</p>${forceLine(tid, t)}${mine && !t.supplied ? '<p class="warn small">Cut off from your capital: half strength, no Industry.</p>' : ''}`;
   const canAir = airLeft() > 0 && !S.orders.some((o) => o.type === 'air' && o.terr === tid);
-  const airBtn = mine || !allied(t.owner, nid) ? `<button data-act="air" ${canAir ? '' : 'disabled'}>Air strike${mine ? ' (defend)' : ''}</button>` : '';
+  const airBtn = mine || !allied(t.owner, nid) ? `<button data-act="air" ${canAir ? '' : 'disabled'}>✈ Air strike${mine ? ' (defend)' : ''}</button>` : '';
   if (!mine) {
-    const D = defenceStrength(pseudo(), tid, { supplied: new Set([tid]) });
-    return `${head}${info}<p class="small dim">${allied(t.owner, nid) ? 'Your ally. You cannot enter or attack.' : `Defence about ${D.toFixed(0)}. Select one of your territories next to it to attack.`}</p><div class="row">${airBtn}</div>`;
+    const hint = allied(t.owner, nid) ? 'Your ally. You cannot enter or attack.' : 'To attack, tap one of your territories next to it, then tap here.';
+    return `${head(esc(T.name))}${info}<p class="small dim">${hint}</p><div class="row">${airBtn}</div>`;
   }
+  const f = free(tid);
   const canBuild = t.supplied && T.ind >= CONFIG.buildMinIndustry;
-  return `${head}${info}<div class="row">
-    <button class="primary" data-act="pick" ${unitCount(f) ? '' : 'disabled'}>Move / attack</button>
-    <button data-act="build" ${canBuild ? '' : 'disabled'}>Raise units</button>
-    <button data-act="fort" ${t.supplied && t.fort + S.orders.filter((o) => o.type === 'fort' && o.terr === tid).length < CONFIG.fortMax && moneyLeft() >= CONFIG.fortCost ? '' : 'disabled'}>Fortify (${CONFIG.fortCost})</button>
-    <button data-act="aa" ${t.supplied && t.aa + S.orders.filter((o) => o.type === 'aa' && o.terr === tid).length < CONFIG.aaMax && moneyLeft() >= CONFIG.aaCost ? '' : 'disabled'}>Anti-air (${CONFIG.aaCost})</button>
-    ${airBtn}</div>${canBuild ? '' : `<p class="dim small">Units can be raised only in supplied territories with Industry ${CONFIG.buildMinIndustry} or more.</p>`}`;
+  const can = (extra, max, cost, key) => t.supplied && extra + S.orders.filter((o) => o.type === key && o.terr === tid).length < max && moneyLeft() >= cost;
+  return `${head(esc(T.name))}${info}
+    ${unitCount(f) ? '<p class="hint">Tap a glowing neighbour to move or attack.</p>' : '<p class="dim small">Everyone here already has orders.</p>'}
+    <div class="row actions">
+      <button data-act="build" ${canBuild ? '' : 'disabled'}>＋ Raise units</button>
+      <button data-act="fort" ${can(t.fort, CONFIG.fortMax, CONFIG.fortCost, 'fort') ? '' : 'disabled'}>▣ Fortify ${CONFIG.fortCost}</button>
+      <button data-act="aa" ${can(t.aa, CONFIG.aaMax, CONFIG.aaCost, 'aa') ? '' : 'disabled'}>✦ Anti-air ${CONFIG.aaCost}</button>
+      ${airBtn}</div>${canBuild ? '' : `<p class="dim small">Units are raised in supplied territories with Industry ${CONFIG.buildMinIndustry} or more.</p>`}`;
 }
 
 // pan and zoom by moving the SVG viewBox
@@ -504,51 +572,112 @@ function bindMap() {
 
 function tapTerritory(tid) {
   const nid = you().nation;
-  if (S.picking && S.sel && tid !== S.sel) {
-    const ok = canMove(S.sel, tid) && (terr(tid).owner === nid || !allied(terr(tid).owner, nid));
-    if (ok) {
-      const f = free(S.sel);
-      const attack = terr(tid).owner !== nid;
-      // By default an attack leaves one infantry behind so the ground is not left empty.
-      S.draft = { type: 'move', from: S.sel, to: tid, inf: attack ? Math.max(0, f.inf - 1) || f.inf : f.inf, arm: f.arm, art: f.art };
-      S.picking = false;
-      render();
-      return;
-    }
+  // With one of your territories selected, tapping a neighbour you can reach starts an order.
+  if (S.sel && tid !== S.sel && terr(S.sel).owner === nid && unitCount(free(S.sel)) > 0
+    && canMove(S.sel, tid) && (terr(tid).owner === nid || !allied(terr(tid).owner, nid))) {
+    const f = free(S.sel);
+    const attack = terr(tid).owner !== nid;
+    // By default an attack leaves one infantry behind so the ground is not left empty.
+    S.draft = { type: 'move', from: S.sel, to: tid, inf: attack && f.inf > 1 ? f.inf - 1 : f.inf, arm: f.arm, art: f.art };
+    S.picking = false;
+    render();
+    return;
   }
-  S.sel = tid; S.picking = false; S.draft = null;
+  S.sel = tid; S.draft = null;
+  S.picking = terr(tid).vis && terr(tid).owner === nid && unitCount(free(tid)) > 0;
   render();
 }
 
 // --- other tabs ---
 
+function baseHtml() {
+  const v = S.view;
+  const y = you();
+  const nid = y.nation;
+  if (v.over) return `<h2>The war is over</h2><p>${esc(v.result || '')}</p>`;
+  const capital = TERRITORIES[NATIONS[nid].capital].name;
+  if (y.exile) return `<h2>Base at ${esc(capital)}</h2><div class="banner">Your capital has fallen and your base was destroyed with it. Retake ${esc(capital)} to rebuild.</div>`;
+  const B = CONFIG.base.buildings;
+  const planned = S.orders.filter((o) => o.type === 'base').map((o) => o.build);
+  const slots = [];
+  for (const k of Object.keys(B)) for (let i = 0; i < (y.base[k] || 0); i++) slots.push(`<div class="slot built s-${k}"><b>${B[k].name}</b></div>`);
+  for (const k of planned) slots.push(`<div class="slot planned s-${k}"><b>${B[k].name}</b><span class="dim small">building</span></div>`);
+  const freeSlots = CONFIG.base.slots - slots.length;
+  for (let i = 0; i < freeSlots; i++) slots.push('<div class="slot empty"><span class="dim small">empty slot</span></div>');
+  const build = Object.entries(B).map(([k, b]) => {
+    const have = (y.base[k] || 0) + planned.filter((x) => x === k).length;
+    const ok = freeSlots > 0 && have < b.max && moneyLeft() >= b.cost;
+    return `<div class="order"><span><b>${b.name}</b> <span class="dim small">${have}/${b.max}</span><br><span class="dim small">${esc(b.text)}</span></span><button data-base="${k}" ${ok ? '' : 'disabled'}>Build ${b.cost}</button></div>`;
+  }).join('');
+  const upgrades = UNIT_TYPES.map((k) => {
+    const tier = y.tier[k];
+    const queued = S.orders.some((o) => o.type === 'upgrade' && o.unit === k);
+    const next = tier + 1;
+    const cost = CONFIG.tierCost[next];
+    const dark = tier > 1 + y.warLevel;
+    let action;
+    if (queued) action = '<span class="good small">upgrading</span>';
+    else if (!cost) action = '<span class="dim small">top tier</span>';
+    else if (y.warLevel < next - 1) action = `<span class="dim small">needs War Level ${next - 1}</span>`;
+    else action = `<button data-upgrade="${k}" ${moneyLeft() >= cost ? '' : 'disabled'}>Upgrade ${cost}</button>`;
+    const pips = [1, 2, 3].map((i) => `<i class="${i <= tier ? 'on' : ''}"></i>`).join('');
+    return `<div class="order"><span class="row nowrap" style="gap:10px"><svg class="mini" viewBox="-13 -16 26 30">${badgeSvg(k, '', Math.min(tier, 1 + y.warLevel))}</svg><span><b>${CONFIG.tierNames[k][tier - 1]}</b><span class="tier">${pips}</span><br>
+      <span class="dim small">${cost ? `Next: ${CONFIG.tierNames[k][tier]}, +${CONFIG.tierBonus * 100}% strength` : `+${(tier - 1) * CONFIG.tierBonus * 100}% strength`}${dark ? ' · <span class="warn">dark: rebuild reactors</span>' : ''}</span></span></span>${action}</div>`;
+  }).join('');
+  return `<h2>Base at ${esc(capital)}</h2>
+    <p class="dim small">Six slots. Supply pads grow your economy, reactors unlock upgrades, turrets guard the capital. Lose the capital and the base is destroyed.</p>
+    <div class="slots">${slots.join('')}</div>
+    <div class="row" style="margin:10px 0"><span class="stat-pill">War Level ${y.warLevel}</span><span class="stat-pill">${moneyLeft()} Industry to spend</span></div>
+    <div class="card">${build}</div>
+    <h2 style="margin-top:16px">Unit upgrades</h2>
+    <p class="dim small">An upgrade strengthens every unit of that type you own, now and later.</p>
+    <div class="card">${upgrades}</div>`;
+}
+
 function ordersHtml() {
   const v = S.view;
   if (v.over) return `<h2>The war is over</h2><p>${esc(v.result || '')}</p>`;
-  const list = S.orders.map((o, i) => `<div class="order"><span>${esc(describeOrder(o))}</span><button data-remove="${i}">Remove</button></div>`).join('');
+  const list = S.orders.map((o, i) => {
+    const d = describeOrder(o);
+    return `<div class="order o-${d.kind}"><span class="oicon">${d.icon}</span><span class="grow"><b>${esc(d.text)}</b>${d.sub ? `<br><span class="dim small">${esc(d.sub)}</span>` : ''}</span><button data-remove="${i}">✕</button></div>`;
+  }).join('');
   const state = S.autopilot
-    ? `<div class="banner">You have no orders in. At the tick your staff will act on your <b>${esc(you().doctrine)}</b> doctrine.</div>`
-    : '<p class="good small">Orders are in. They stay secret until the tick, and you can change them until then.</p>';
+    ? `<div class="banner">No orders in. At the tick your staff will act on your <b>${esc(you().doctrine)}</b> doctrine.</div>`
+    : '<div class="banner okbanner">Orders are in. They stay secret until the tick, and you can change them until then.</div>';
   return `<h2>Orders for tick ${v.tick + 1}</h2>${state}
-    <div class="card">${list || '<p class="dim small">No orders. Tap a territory on the map to give one.</p>'}</div>
+    <div class="card">${list || '<p class="dim small">Nothing yet. Tap one of your territories on the map, or build at your base.</p>'}</div>
     <div class="row" style="margin-top:12px">
-      ${S.autopilot ? '<button data-act="hold">Hold everywhere this tick</button>' : '<button data-act="autopilot">Hand this tick to my staff</button>'}
+      ${S.autopilot ? '<button data-act="hold">Hold everywhere this tick</button>' : '<button data-act="autopilot">Clear and hand to my staff</button>'}
       ${S.practice || S.dev ? '<button class="primary" data-act="tick">Resolve tick</button>' : ''}
     </div>
-    <p class="dim small" style="margin-top:12px">${moneyLeft()} Industry unspent. Unspent Industry carries over. ${airLeft()} air strike${airLeft() === 1 ? '' : 's'} left.</p>`;
+    <p class="dim small" style="margin-top:12px">${moneyLeft()} Industry unspent (it carries over). ${airLeft()} air strike${airLeft() === 1 ? '' : 's'} left.</p>`;
+}
+
+// Battle reports begin with their outcome; turn that into a badge.
+function reportCard(line) {
+  const kinds = [[/^(Overrun|Decisive victory|Victory) at /, 'win'], [/^Held /, 'win'], [/^Repelled at /, 'loss'], [/ has fallen to /, 'loss'], [/^(Base:|Upgrade complete)/, 'info']];
+  const kind = (kinds.find(([re]) => re.test(line)) || [null, 'info'])[1];
+  const m = line.match(/^(.*?)(\[.*\])?(\. You lost.*)?$/s);
+  const [main, why] = [line.replace(/ \[[^\]]*\]/, ''), (line.match(/\[([^\]]*)\]/) || [])[1]];
+  return `<div class="rcard r-${kind}"><span>${esc(m ? main : line)}</span>${why ? `<span class="dim small">${esc(why)}</span>` : ''}</div>`;
 }
 
 function reportHtml() {
   const v = S.view;
-  const mine = you().report.length ? `<ul class="lines">${you().report.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '<p class="dim small">Nothing to report from your fronts.</p>';
+  const mine = you().report.length ? you().report.map(reportCard).join('') : '<p class="dim small">Nothing to report from your fronts.</p>';
   const log = v.log.slice().reverse().map((e) => `<p class="small"><b>Tick ${e.tick}</b><br>${e.lines.map(esc).join('<br>')}</p>`).join('') || '<p class="dim small">No public news yet.</p>';
   const powers = MAJORS.map((nid) => {
     const n = v.nations[nid];
-    return `<tr><td><b style="color:${NATIONS[nid].color}">■</b> ${esc(NATIONS[nid].name)}</td><td>${n.leader ? esc(n.leader) : 'AI'}</td><td>${n.exile ? '<span class="warn">in exile</span>' : 'holds capital'}${n.peace ? ' · votes peace' : ''}</td></tr>`;
+    const bars = [1, 2, 3, 4, 5].map((i) => `<i class="${i <= n.might ? 'on' : ''}"></i>`).join('');
+    const kit = UNIT_TYPES.filter((k) => n.tier[k] > 1).map((k) => CONFIG.tierNames[k][n.tier[k] - 1].toLowerCase()).join(', ');
+    return `<div class="power-row"><div class="flag" style="background:${NATIONS[nid].color}"></div>
+      <div class="grow"><b>${esc(NATIONS[nid].name)}</b> <span class="dim small">${n.leader ? esc(n.leader) : 'AI'}${nid === you().nation ? ' (you)' : ''}</span><br>
+      <span class="small ${n.exile ? 'warn' : 'dim'}">${n.exile ? 'In exile' : 'Holds its capital'}${n.peace ? ' · votes peace' : ''}${kit ? ` · fields ${esc(kit)}` : ''}</span></div>
+      <div class="might" title="Estimated strength">${bars}</div></div>`;
   }).join('');
   return `${v.over ? `<div class="banner"><b>${esc(v.result || 'The war is over.')}</b></div>` : ''}
-    <h2>Your report</h2><div class="card">${mine}</div>
-    <h2 style="margin-top:16px">The great powers</h2><div class="card"><table class="rules">${powers}</table></div>
+    <h2>Your battle reports</h2><div class="stack">${mine}</div>
+    <h2 style="margin-top:16px">The great powers</h2><p class="dim small">Bars are an intelligence estimate of each army's fighting strength, not a head count.</p><div class="card">${powers}</div>
     <h2 style="margin-top:16px">Public news</h2><div class="card">${log}</div>`;
 }
 
@@ -558,16 +687,28 @@ function staffHtml() {
   const doctrines = Object.entries(CONFIG.doctrines).map(([id, d]) => `<label class="opt"><input type="radio" name="doctrine" value="${id}" ${y.doctrine === id ? 'checked' : ''}><span><b>${id[0].toUpperCase() + id.slice(1)}</b><br><span class="dim small">${esc(d.text)}</span></span></label>`).join('');
   const others = Object.keys(NATIONS).filter((nid) => !allied(nid, y.nation));
   const chips = others.map((nid) => `<label class="${y.noAttack.includes(nid) ? 'on' : ''}"><input type="checkbox" data-noattack="${nid}" ${y.noAttack.includes(nid) ? 'checked' : ''}>${esc(NATIONS[nid].name)}</label>`).join('');
-  const units = UNIT_TYPES.map((k) => `<tr><td>${CONFIG.units[k].name}</td><td>${unitCost(y.nation, k)}</td><td>${CONFIG.units[k].atk}</td><td>${CONFIG.units[k].def}</td></tr>`).join('');
   const ai = v.aiMajorsStanding.map((n) => NATIONS[n].name).join(', ');
-  return `<h2>Standing orders</h2>
-    <div class="card"><h3>Doctrine</h3><p class="dim small">If you queue nothing before a tick, your staff plays it for you in this style.</p>${doctrines}</div>
+  const tri = [['arm', 'inf', 'Armor crushes infantry'], ['inf', 'art', 'Infantry storm the guns'], ['art', 'arm', 'Guns kill armor']]
+    .map(([a, b, text]) => `<div class="tri"><svg class="mini" viewBox="-13 -13 26 26">${badgeSvg(a, '', 1)}</svg><span class="beats">beats</span><svg class="mini" viewBox="-13 -13 26 26">${badgeSvg(b, '', 1)}</svg><span class="small">${text}</span></div>`).join('');
+  return `<h2>How battles are won</h2>
+    <div class="card">${tri}
+      <ul class="lines small" style="margin-top:10px">
+        <li><b>No dice.</b> The stronger side wins; a tie holds. Beaten ${CONFIG.overrun} to 1, a force is wiped out; otherwise half of it retreats.</li>
+        <li><b>Counters:</b> a unit type fights up to ${CONFIG.counterBonus * 100}% harder against the type it beats.</li>
+        <li><b>Flank:</b> attack from two sides for +${CONFIG.flank * 100}%, three or more for +${CONFIG.flankMax * 100}%.</li>
+        <li><b>Dig in:</b> troops that stay put gain +${CONFIG.dugPerTick * 100}% defence a tick, up to +${CONFIG.dugMax * CONFIG.dugPerTick * 100}%. Moving out gives it up.</li>
+        <li><b>Ground:</b> cities and forests favour defending infantry, open ground favours armor, mountains favour every defender.</li>
+        <li><b>Forts</b> add ${CONFIG.fortBonus * 100}% a level; each attacking gun cancels a level.</li>
+        <li><b>Supply:</b> troops cut off from your capital fight at half strength. Sea landings fight at half strength too.</li>
+        <li><b>Upgrades</b> at your base add ${CONFIG.tierBonus * 100}% a tier to every unit of that type.</li>
+      </ul>
+      <p class="small" style="margin-top:8px"><b>${esc(NATIONS[y.nation].name)}:</b> ${esc(CONFIG.traits[y.nation].text)}</p></div>
+    <h2 style="margin-top:16px">When you are away</h2>
+    <div class="card"><p class="dim small">If you queue nothing before a tick, your staff plays it for you in this style.</p>${doctrines}</div>
     <div class="card"><h3>Never attack</h3><p class="dim small">Your staff will leave these nations alone. This binds only your staff, not you.</p><div class="chips">${chips}</div></div>
-    <div class="card"><h3>Peace</h3><p class="dim small">The war ends when every player who still holds their own capital votes for peace on the same tick, and every AI great power has lost its capital. At most ${v.maxWinners} player${v.maxWinners === 1 ? '' : 's'} can share the win. ${ai ? `Still standing: ${esc(ai)}.` : 'No AI great power is left standing.'}</p>
+    <h2 style="margin-top:16px">Peace</h2>
+    <div class="card"><p class="dim small">The war ends when every player who still holds their own capital votes for peace on the same tick, and every AI great power has lost its capital. At most ${v.maxWinners} player${v.maxWinners === 1 ? '' : 's'} can share the win. ${ai ? `Still standing: ${esc(ai)}.` : 'No AI great power is left standing.'}</p>
       <label class="opt"><input type="checkbox" id="peace" ${y.peace ? 'checked' : ''}><span>I vote for peace</span></label></div>
-    <div class="card"><h3>${esc(NATIONS[y.nation].name)}</h3><p class="small">${esc(CONFIG.traits[y.nation].text)}</p>
-      <table class="rules"><tr><th>Unit</th><th>Cost</th><th>Attack</th><th>Defence</th></tr>${units}</table>
-      <p class="dim small" style="margin-top:8px">Pure numbers, no dice: the stronger side wins and a tie holds. Beaten at ${CONFIG.overrun}:1, a force is destroyed; otherwise half of it retreats. Forts add ${CONFIG.fortBonus * 100}% defence a level; each attacking gun cancels a level. A capital's own garrison fights ${Math.round((CONFIG.capitalDefence - 1) * 100)}% harder. Sea attacks and cut-off troops fight at half strength. Conquered land pays ${CONFIG.occupiedIndustry * 100}% of its Industry. Lose your capital and you are in exile: no Industry until you take it back.</p></div>
     <div class="card row">${S.practice ? '<button data-act="practice-new">Start a new practice war</button>' : ''}<button data-act="to-lobby">Leave the war room</button>
       ${v.over ? '' : `<button class="danger" data-act="leave">Resign (AI takes ${esc(NATIONS[y.nation].name)})</button>`}</div>`;
 }
@@ -575,7 +716,7 @@ function staffHtml() {
 // ---------- actions ----------
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-tab],[data-act],[data-claim],[data-open],[data-remove],[data-step],[data-zoom]');
+  const el = e.target.closest('[data-tab],[data-act],[data-claim],[data-open],[data-remove],[data-step],[data-zoom],[data-preset],[data-base],[data-upgrade]');
   if (!el) return;
   const d = el.dataset;
   if (d.tab) { S.tab = d.tab; S.draft = null; S.picking = false; render(); return; }
@@ -583,18 +724,26 @@ document.addEventListener('click', (e) => {
   if (d.claim) { run(async () => { applyView(await S.backend.claim(d.claim)); centreOnHome(); S.tab = 'map'; }); return; }
   if (d.open) { openOnline(d.open); return; }
   if (d.remove) { S.orders.splice(Number(d.remove), 1); run(commitOrders); return; }
+  if (d.preset) {
+    const f = free(S.draft.from);
+    for (const k of UNIT_TYPES) S.draft[k] = d.preset === 'all' ? f[k] : d.preset === 'half' ? Math.ceil(f[k] / 2) : 0;
+    render();
+    return;
+  }
+  if (d.base) { S.orders.push({ type: 'base', build: d.base }); run(commitOrders); return; }
+  if (d.upgrade) { S.orders.push({ type: 'upgrade', unit: d.upgrade }); run(commitOrders); return; }
   if (d.step) {
     const dr = S.draft;
     const max = dr.type === 'move' ? free(dr.from)[d.step] : dr[d.step] + Math.floor((moneyLeft() - UNIT_TYPES.reduce((s, k) => s + dr[k] * unitCost(you().nation, k), 0)) / unitCost(you().nation, d.step));
-    dr[d.step] = d.d === 'max' ? max : Math.min(max, Math.max(0, dr[d.step] + Number(d.d)));
+    dr[d.step] = Math.min(max, Math.max(0, dr[d.step] + Number(d.d)));
     render();
     return;
   }
   const act = d.act;
-  const add = (o) => { S.orders.push(o); S.draft = null; S.picking = false; return run(commitOrders); };
-  if (act === 'deselect') { S.sel = null; S.draft = null; S.picking = false; render(); }
-  else if (act === 'pick') { S.picking = true; S.draft = null; render(); }
-  else if (act === 'cancel-draft') { S.draft = null; S.picking = false; render(); }
+  const add = (o) => { S.orders.push(o); S.draft = null; S.picking = false; if (o.type === 'move') S.sel = null; return run(commitOrders); };
+  if (act === 'select-target') { const to = S.draft.to; S.draft = null; S.sel = to; S.picking = unitCount(free(to)) > 0; render(); }
+  else if (act === 'deselect') { S.sel = null; S.draft = null; S.picking = false; render(); }
+  else if (act === 'cancel-draft') { S.draft = null; S.picking = Boolean(S.sel && terr(S.sel).owner === you().nation && unitCount(free(S.sel)) > 0); render(); }
   else if (act === 'build') { S.draft = { type: 'build', terr: S.sel, inf: 0, arm: 0, art: 0 }; render(); }
   else if (act === 'confirm-move') { const { from, to, inf, arm, art } = S.draft; add({ type: 'move', from, to, inf, arm, art }); }
   else if (act === 'confirm-build') {
