@@ -5,7 +5,7 @@
 import { CONFIG, UNIT_TYPES } from './config.js';
 import { NATIONS, TERRITORIES, TERR_IDS, NEIGHBOURS, canMove } from './map.js';
 import {
-  allied, suppliedSet, attackStrength, defenceStrength, unitCost, airStrikesOf, unitCount, resolveTick,
+  allied, suppliedSet, attackStrength, defenceStrength, unitCost, airStrikesOf, unitCount, resolveTick, assessAttack, garrisonPower, warLevel, baseSlotsUsed,
 } from './engine.js';
 
 function rngFor(state, nid) {
@@ -75,7 +75,7 @@ export function aiOrders(state, nid, doctrineName = 'opportunist', noAttack = []
   let airLeft = airStrikesOf(nid);
   const scored = [...targets].map((tid) => {
     const value = TERRITORIES[tid].ind * 2 + (CAPITALS.has(tid) ? 8 : 0) + 1;
-    const d = defenceStrength(state, tid);
+    const d = garrisonPower(state, tid);
     return { tid, score: (value / (d + 4)) * (0.85 + rng() * 0.3) };
   }).sort((a, b) => b.score - a.score);
 
@@ -90,9 +90,7 @@ export function aiOrders(state, nid, doctrineName = 'opportunist', noAttack = []
     }
     if (!groups.length) continue;
     const useAir = airLeft > 0;
-    const art = groups.reduce((s, g) => s + g.units.art, 0);
-    const A = groups.reduce((s, g) => s + attackStrength(state, nid, g.units, g.from, tid, { supplied, air: useAir }), 0);
-    const D = defenceStrength(state, tid, { attackerArt: art });
+    const { A, D } = assessAttack(state, nid, groups, tid, { air: useAir, supplied });
     if (A <= 0 || A < D * doctrine.threshold * (1 + rng() * 0.15)) continue;
     for (const g of groups) {
       orders.push({ type: 'move', from: g.from, to: tid, ...g.units });
@@ -135,6 +133,34 @@ export function aiOrders(state, nid, doctrineName = 'opportunist', noAttack = []
 
   // --- spend Industry ---
   let money = state.nations[nid].treasury;
+
+  // The base first, one project a tick, when the capital is not about to be stormed.
+  const me = state.nations[nid];
+  if (state.terr[capital].owner === nid && me.base && threat[capital] < defenceStrength(state, capital) * 0.8) {
+    const counts = { inf: 0, arm: 0, art: 0 };
+    for (const tid of mine) for (const k of UNIT_TYPES) counts[k] += state.terr[tid][k];
+    const byCount = UNIT_TYPES.slice().sort((a, b) => counts[b] - counts[a]);
+    const free = CONFIG.base.slots - baseSlotsUsed(me.base);
+    const B = CONFIG.base.buildings;
+    const wl = warLevel(state, nid);
+    const wants = [];
+    if (free > 0 && me.base.pad < 2) wants.push({ type: 'base', build: 'pad', cost: B.pad.cost });
+    if (free > 0 && me.base.reactor < 1) wants.push({ type: 'base', build: 'reactor', cost: B.reactor.cost });
+    for (const unit of byCount) {
+      const next = me.tier[unit] + 1;
+      if (counts[unit] > 0 && CONFIG.tierCost[next] && wl >= next - 1) wants.push({ type: 'upgrade', unit, cost: CONFIG.tierCost[next] });
+    }
+    if (free > 0 && me.base.pad < 3) wants.push({ type: 'base', build: 'pad', cost: B.pad.cost });
+    if (free > 0 && me.base.reactor < 2) wants.push({ type: 'base', build: 'reactor', cost: B.reactor.cost });
+    if (free > 0 && threat[capital] > 0 && me.base.turret < 1) wants.push({ type: 'base', build: 'turret', cost: B.turret.cost });
+    const pick = wants[0];
+    // Keep enough back to raise a few units as well.
+    if (pick && money >= pick.cost + (doctrineName === 'aggressive' ? 9 : 6)) {
+      orders.push(pick.type === 'base' ? { type: 'base', build: pick.build } : { type: 'upgrade', unit: pick.unit });
+      money -= pick.cost;
+    }
+  }
+
   const sites = mine.filter((tid) => supplied.has(tid) && TERRITORIES[tid].ind >= CONFIG.buildMinIndustry);
   if (sites.length) {
     sites.sort((a, b) => threat[b] - threat[a] || TERRITORIES[b].ind - TERRITORIES[a].ind || (a < b ? -1 : 1));

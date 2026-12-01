@@ -56,14 +56,20 @@ input[type=text] { font: inherit; padding: 10px; border-radius: 8px; border: 1px
 #map .mark.target { stroke: var(--accent); stroke-width: 4; stroke-dasharray: 9 5; fill: rgba(201,162,63,0.16); }
 #map .lane { stroke: #a9c3cf; stroke-width: 2; stroke-dasharray: 7 6; opacity: 0.7; pointer-events: none; }
 #map .lane.convoy { stroke-dasharray: 2 8; opacity: 0.45; }
-#map .counter { stroke: #12130d; stroke-width: 1.8; filter: drop-shadow(0 1.5px 1px rgba(0,0,0,0.55)); }
-#map .counter.empty { fill: none; stroke: #12130d; stroke-opacity: 0.5; stroke-dasharray: 3 2; filter: none; }
-#map .arm { fill: #f1ead2; stroke: #12130d; stroke-width: 0.9; stroke-linejoin: round; paint-order: stroke; }
+#map .counter.empty { fill: none; stroke: #12130d; stroke-opacity: 0.5; stroke-dasharray: 3 2; }
+#map .force .plate { stroke: #0e0f0a; stroke-width: 2; filter: drop-shadow(0 2px 1.5px rgba(0,0,0,0.6)); }
+#map .force.rank3 .plate, #map .force.rank4 .plate { stroke: #f3d77c; stroke-width: 2.2; }
+#map .force .power { font-weight: 800; font-size: 13px; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: #0e0f0a; stroke-width: 3px; letter-spacing: 0.02em; }
+.badge > circle, .badge > path:first-child { stroke: #0e0f0a; stroke-width: 1.4; }
+.badge .glyph { fill: #14160f; stroke: none; }
+.badge .chev { fill: none; stroke: #f3d77c; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.badge .count { font: 800 10px system-ui, sans-serif; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: #0e0f0a; stroke-width: 2.8px; }
 #map .fortpip { fill: #efe9d3; stroke: #12130d; stroke-width: 1; }
+#map .dugpip { fill: #c9a23f; stroke: #12130d; stroke-width: 0.8; }
 #map .unit { cursor: pointer; }
 #map text { pointer-events: none; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-#map .strength { font-weight: 800; font-size: 15px; fill: #fff; text-anchor: end; paint-order: stroke; stroke: #12130d; stroke-width: 2.5px; }
-#map .mix { font-weight: 600; font-size: 7.5px; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: #12130d; stroke-width: 2px; letter-spacing: 0.04em; }
+#map .strength-unused { font-weight: 800; font-size: 15px; fill: #fff; text-anchor: end; paint-order: stroke; stroke: #12130d; stroke-width: 2.5px; }
+#map .mix-unused { font-weight: 600; font-size: 7.5px; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: #12130d; stroke-width: 2px; letter-spacing: 0.04em; }
 #map .name { font-weight: 700; font-size: 9px; letter-spacing: 0.12em; fill: #f1ead2; text-anchor: middle; paint-order: stroke; stroke: #14160f; stroke-width: 2.6px; }
 #map .name.cap { font-size: 10.5px; fill: #f3d77c; }
 #map .arrow { stroke-width: 7; fill: none; stroke-linecap: butt; pointer-events: none; opacity: 0.95; }
@@ -92,3 +98,42 @@ table.rules { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.rules td, table.rules th { border-bottom: 1px solid var(--line); padding: 5px 4px; text-align: left; }
 #toast { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); background: #000d; color: #fff; padding: 10px 16px; border-radius: 20px; max-width: 90%; z-index: 10; font-size: 14px; }
 .banner { background: #3a2f17; border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; }
+
+/* chips, pills, odds */
+.chip { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; padding: 4px 8px; border-radius: 3px; border: 1px solid var(--line); white-space: nowrap; }
+.okchip { border-color: var(--ok); color: var(--ok); } .warnchip { border-color: var(--accent); color: var(--accent); }
+.grow { flex: 1; min-width: 0; }
+svg.mini { width: 30px; height: 30px; flex: none; overflow: visible; }
+.uchip { display: inline-flex; align-items: center; gap: 6px; background: var(--panel2); border: 1px solid var(--line); border-radius: 3px; padding: 3px 10px 3px 4px; font-size: 13px; }
+.stat-pill { background: var(--panel2); border: 1px solid var(--line); border-radius: 3px; padding: 4px 9px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+.hint { color: var(--accent); font-size: 13px; margin: 8px 0; }
+.presets button { min-height: 36px; padding: 6px 14px; }
+.actions button { flex: 1 1 44%; }
+ol.steps { margin: 0; padding-left: 20px; font-size: 13px; } ol.steps li { margin-bottom: 3px; }
+.odds { margin: 8px 0 10px; }
+.oddsbar { height: 12px; background: #7d3226; border: 1px solid #0e0f0a; border-radius: 2px; overflow: hidden; }
+.oddsbar .atk { height: 100%; background: #6f9a52; border-right: 2px solid #0e0f0a; }
+.verdict { font-weight: 700; margin: 4px 0 6px; }
+.why { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; }
+.why ul { margin: 0; padding-left: 16px; } .why .plus { color: #b9d39f; } .why .minus { color: #e3a99c; }
+/* base */
+.slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.slot { border: 1px solid var(--line); border-radius: 3px; min-height: 58px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 6px; font-size: 13px; background: var(--panel); }
+.slot.empty { border-style: dashed; background: none; }
+.slot.built { border-color: var(--accent); background: #2f2c1b; } .slot.planned { border-color: var(--ok); border-style: dashed; }
+.slot.s-reactor.built { border-color: #7fb6d6; background: #1d2a31; } .slot.s-turret.built { border-color: #c8553d; background: #2f1f1b; }
+.tier { display: inline-flex; gap: 3px; margin-left: 8px; } .tier i { width: 9px; height: 9px; border: 1px solid var(--accent); border-radius: 1px; } .tier i.on { background: var(--accent); }
+/* orders and reports */
+.oicon { width: 26px; text-align: center; font-size: 17px; flex: none; }
+.o-attack .oicon { color: var(--danger); } .o-build .oicon { color: var(--accent); } .o-air .oicon { color: #bfe1f5; }
+.okbanner { background: #20301c; border-color: var(--ok); }
+.rcard { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--dim); border-radius: 3px; padding: 9px 11px; display: flex; flex-direction: column; gap: 3px; font-size: 14px; }
+.rcard.r-win { border-left-color: var(--ok); } .rcard.r-loss { border-left-color: var(--danger); } .rcard.r-info { border-left-color: var(--accent); }
+.power-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); } .power-row:last-child { border-bottom: 0; }
+.power-row .flag { width: 8px; align-self: stretch; border-radius: 2px; }
+.might { display: flex; gap: 3px; } .might i { width: 7px; height: 20px; background: var(--panel2); border: 1px solid var(--line); } .might i.on { background: var(--accent); border-color: var(--accent); }
+.tri { display: flex; align-items: center; gap: 8px; padding: 3px 0; } .tri .beats { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); }
+.row.nowrap { flex-wrap: nowrap; }
+.stepper .row { flex-wrap: nowrap; }
+#map .force .power { font-size: 12px; }
+.badge .count { font-size: 9.5px; }
